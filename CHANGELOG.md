@@ -4,6 +4,8 @@ All notable changes to SecureForge are recorded here. SecureForge is published b
 
 ## Unreleased
 
+- Added a prominent Download section near the top of the README and guide with the current development version, honest platform availability, official GitHub Releases link, install steps, checksum guidance, signing status, and changelog link.
+
 
 - Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
 - Re-review fixes: the Lock button and every rail destination now stay fully on screen on narrow phones and at large system font sizes (labels wrap inside their buttons); the strength meter no longer rates guessable passwords such as repeated characters, keyboard walks, sequences, or leetspeak common words as strong, and generated passphrases are scored per word; merging a backup keeps identical items once, applies newer versions, and never lets an older backup overwrite a newer edit; a failed undo snapshot is reported plainly and any stale snapshot is removed so Undo cannot roll back to the wrong vault; scrolling counts as auto-lock activity, auto-lock does not fire while the file picker is open, and changing the vault in another tab locks this tab instead of being overwritten.

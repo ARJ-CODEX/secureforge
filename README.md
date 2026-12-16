@@ -4,6 +4,29 @@
 
 ![SecureForge icon](icon-192.png)
 
+<!-- download-status:start -->
+## Download
+
+**Current version:** 1.0.0 (development version on `main`)
+
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases)
+
+No GitHub Release has been published for this app yet, so there is no official installer to download from that page today. The link is kept here so the first official release is easy to find.
+
+| Platform | Availability | Install |
+| --- | --- | --- |
+| Android | APK build configured; not published as a GitHub Release | When published, download the official APK, open it, and allow installation from that source if Android asks. |
+| Windows | NSIS installer and portable builds configured; not published as a GitHub Release | When published, run the installer or portable executable from the official release. |
+| Linux | No dedicated Linux package | No Linux installer is currently offered; do not use unofficial packages claiming to be this app. |
+
+### Verify before installing
+
+- Download only from the official GitHub Releases page above.
+- When release assets are published, verify the SHA-256 checksum if a checksum file is provided with that release. No checksum is claimed here for an unpublished or older asset.
+- Android release signing and Windows code signing require owner signing material. Until a release explicitly states otherwise, treat Android builds as debug-signed or unsigned and Windows builds as unsigned; operating-system warnings may appear.
+- See [CHANGELOG.md](CHANGELOG.md) for version history and update notes. Back up or export your data before updating when the app provides an export option.
+<!-- download-status:end -->
+
 ## Quick start
 
 1. Open SecureForge and create a vault with a long master password (several unrelated words work well). Use **Show** to check your typing. There is no password reset.
