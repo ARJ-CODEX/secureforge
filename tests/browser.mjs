@@ -396,6 +396,12 @@ try {
   await screenshot("screenshot-restore-preview-desktop.png");
   await clickText("Merge into current vault");
   await waitFor(`document.body.textContent.includes("Merged 2 item(s)")`, "merge toast", 15000);
+  check(await evaluate(`document.body.textContent.includes("2 already present")`),
+    "merge reports identical items as already present");
+  await evaluate(`document.querySelector('[data-view="vault"]').click()`);
+  await waitFor(`document.querySelectorAll(".card").length === 2`, "no duplicates after re-merge", 15000);
+  check(true, "re-merging the same backup creates no duplicates");
+  await evaluate(`document.querySelector('[data-view="settings"]').click()`);
   await restoreFilePicker();
   await clickText("Undo last restore/import");
   await waitFor(`document.querySelector(".modal")`, "restore undo confirm");

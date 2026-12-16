@@ -283,15 +283,110 @@
     if (addNumber) phrase += (separator || "-") + randomInt(100);
     return phrase;
   }
+  // Conservative strength estimate. A naive length x pool-size product
+  // rates "aaaaaaaaaaaaaaaaaaaa" and "P@ssw0rd2024" as strong, so common
+  // words (including simple leetspeak), keyboard walks, sequences, and
+  // repeated patterns cap the estimate, and word passphrases are scored
+  // per word instead of per character. This is still only an estimate:
+  // it cannot know whether a password was reused or leaked elsewhere.
+  const COMMON_WORDS = ["password", "passwd", "passphrase", "qwerty", "letmein",
+    "admin", "welcome", "iloveyou", "monkey", "dragon", "football", "baseball",
+    "sunshine", "master", "shadow", "superman", "batman", "trustno", "starwars",
+    "whatever", "freedom", "hello", "secret", "secureforge", "princess",
+    "computer", "internet", "login", "guest", "changeme", "default", "troubador",
+    "troubadour", "correct", "horse", "battery", "staple", "charlie", "thomas",
+    "jordan", "michael", "hunter", "buster", "soccer", "hockey", "killer",
+    "george", "zxcvbn", "asdfgh", "qazwsx", "abcd", "aaaa", "pass", "word",
+    "love", "god", "sex", "1234", "12345", "123456", "111111", "000000"];
   function entropyBits(password) {
-    if (!password) return 0;
+    if (typeof password !== "string" || !password) return 0;
+    const chars = [...password];
+    const len = chars.length;
     let pool = 0;
-    if (/[a-z]/.test(password)) pool += 26; if (/[A-Z]/.test(password)) pool += 26;
-    if (/[0-9]/.test(password)) pool += 10; if (/[^A-Za-z0-9]/.test(password)) pool += 33;
-    let bits = password.length * Math.log2(Math.max(pool, 2));
-    if (/(.)\1{2,}/.test(password)) bits *= 0.8;
-    if (/^(password|qwerty|letmein|admin|1234)/i.test(password)) bits = Math.min(bits, 20);
-    return Math.round(bits);
+    if (/[a-z]/.test(password)) pool += 26;
+    if (/[A-Z]/.test(password)) pool += 26;
+    if (/[0-9]/.test(password)) pool += 10;
+    if (/[^\p{L}\p{N}]/u.test(password)) pool += 33;
+    if (/[^\x00-\x7F]/u.test(password)) pool += 40; // non-ASCII letters/symbols
+    let bits = len * Math.log2(Math.max(pool, 2));
+
+    // Word passphrases: score per word, not per character. Words from the
+    // built-in generator list carry exactly log2(128) = 7 bits each; other
+    // words are credited ~12 bits (a large dictionary), plus a little for
+    // capitalization, digits, and symbols.
+    const words = password.split(/[\s\-_]+/).filter(Boolean);
+    const wordTokens = words.filter(w => /^[\p{L}]+[0-9]*$/u.test(w));
+    if (wordTokens.length >= 3 && wordTokens.length >= words.length - 1) {
+      let phraseBits = 0;
+      for (const w of words) {
+        if (/^[0-9]+$/.test(w)) { phraseBits += w.length * Math.log2(10); continue; }
+        const bare = w.replace(/[0-9]+$/, "").toLowerCase();
+        phraseBits += WORDS.includes(bare) ? 7 : 12;
+        if (/^[A-Z]/.test(w)) phraseBits += 1;
+        const digits = w.match(/[0-9]+$/);
+        if (digits) phraseBits += digits[0].length * Math.log2(10);
+      }
+      bits = Math.min(bits, phraseBits + 2);
+    }
+
+    // Low character variety.
+    const unique = new Set(chars).size;
+    if (len >= 8 && unique / len < 0.5) bits *= 0.45 + 0.55 * (unique / len) * 2;
+    // Long runs of one character.
+    const runs = password.match(/(.)\1{2,}/g) || [];
+    for (const run of runs) bits -= Math.min(18, (run.length - 2) * 3);
+    // Ascending/descending sequences ("abcdefgh", "98765").
+    let seq = 1, longestSeq = 1;
+    for (let i = 1; i < len; i++) {
+      const d = chars[i].codePointAt(0) - chars[i - 1].codePointAt(0);
+      seq = (d === 1 || d === -1) ? seq + 1 : 1;
+      longestSeq = Math.max(longestSeq, seq);
+    }
+    if (longestSeq >= 4) bits -= Math.min(20, (longestSeq - 3) * 4);
+    // Repeated pattern ("abcabcabc", "aaaa..."): only the first period is
+    // unpredictable; repetitions add almost nothing.
+    for (let period = 1; period <= Math.floor(len / 2); period++) {
+      let repeats = true;
+      for (let i = period; i < len; i++) if (chars[i] !== chars[i % period]) { repeats = false; break; }
+      if (repeats) {
+        bits = Math.min(bits, period * Math.log2(Math.max(pool, 2)) + Math.log2(len / period) + 2);
+        break;
+      }
+    }
+    // Keyboard walks, forwards or backwards.
+    const lower = password.toLowerCase();
+    const rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890"];
+    let walk = 0;
+    for (const row of rows) {
+      for (let i = 0; i < Math.min(lower.length, 128); i++) {
+        for (let j = i + 4; j <= Math.min(lower.length, i + row.length); j++) {
+          const part = lower.slice(i, j);
+          if (row.includes(part) || row.includes([...part].reverse().join("")))
+            walk = Math.max(walk, part.length);
+        }
+      }
+    }
+    if (walk >= 4) bits = Math.min(bits, 34 - Math.min(10, walk));
+    // Common words, including simple leetspeak substitutions. A common
+    // word with only digits/symbols around it is guessable almost at once.
+    const leetForms = [
+      lower.replace(/[0-9]/g, "").replace(/@/g, "a").replace(/\$/g, "s")
+        .replace(/!/g, "i").replace(/[^a-z]/g, ""),
+      lower.replace(/[@4]/g, "a").replace(/0/g, "o").replace(/[1!|]/g, "i")
+        .replace(/3/g, "e").replace(/[5$]/g, "s").replace(/7/g, "t").replace(/[^a-z]/g, "")
+    ];
+    for (const leet of leetForms) {
+      for (const word of COMMON_WORDS) {
+        if (word.length >= 4 && leet.includes(word)) {
+          const rest = leet.replace(word, "");
+          bits = Math.min(bits, rest.length <= 2 ? 20 : 30 + Math.min(18, rest.length * 2));
+          break;
+        }
+      }
+    }
+    // A bare year is one of the first things guessing tools try.
+    if (/(?:19|20)[0-9]{2}/.test(password)) bits -= 8;
+    return Math.max(0, Math.round(bits));
   }
   function strengthLabel(bits) {
     if (bits < 40) return "Weak"; if (bits < 65) return "Fair";
@@ -445,6 +540,47 @@
     return list;
   }
 
+  // Merge backup items into the current vault without duplicating items
+  // that are already present. Identity is the item id: an identical item
+  // is kept once, a newer version of the same item replaces the older
+  // one, and an older backup version never overwrites a newer edit.
+  // Items with a new id are added (even if their content matches another
+  // item, because two identical logins can be intentional) until the
+  // vault limit; updates still apply when the vault is full.
+  const ITEM_CONTENT_FIELDS = ["type", "title", "username", "password", "url",
+    "totpSecret", "totpIssuer", "digits", "period", "algorithm", "notes",
+    "category", "favorite"];
+  function mergeVaultItems(currentItems, incomingItems, limit) {
+    const cap = Number.isInteger(limit) && limit > 0 ? limit : LIMITS.items;
+    const seen = new Set();
+    const items = [];
+    for (const raw of Array.isArray(currentItems) ? currentItems : []) {
+      const item = normalizeItem(raw, seen);
+      if (item && items.length < cap) items.push(item);
+    }
+    const byId = new Map(items.map((item, index) => [item.id, index]));
+    let added = 0, updated = 0, alreadyPresent = 0, skipped = 0;
+    for (const raw of Array.isArray(incomingItems) ? incomingItems : []) {
+      const probe = normalizeItem(raw, new Set());
+      if (!probe) { skipped++; continue; }
+      const index = byId.get(probe.id);
+      if (index !== undefined) {
+        const existing = items[index];
+        const identical = ITEM_CONTENT_FIELDS.every(f => existing[f] === probe[f]);
+        if (identical || probe.updatedAt <= existing.updatedAt) { alreadyPresent++; continue; }
+        probe.createdAt = Math.min(existing.createdAt, probe.createdAt);
+        items[index] = probe; updated++;
+        continue;
+      }
+      if (items.length >= cap) { skipped++; continue; }
+      const item = normalizeItem(raw, seen);
+      if (!item) { skipped++; continue; }
+      byId.set(item.id, items.length);
+      items.push(item); added++;
+    }
+    return { items, added, updated, alreadyPresent, skipped };
+  }
+
   function summarizeItems(items) {
     const list = Array.isArray(items) ? items : [];
     return { total: list.length,
@@ -464,7 +600,7 @@
     normalizeItem, normalizeVault, normalizeSettings, emptyVault, validateEnvelope,
     deriveKey, encryptVault, decryptVault, randomInt, generatePassword, generatePassphrase,
     entropyBits, strengthLabel, base32Decode, totpCode, parseOtpauth,
-    parsePlainImport, parseCsv, toCsv, searchItems, sortItems, summarizeItems, localDateStamp,
+    parsePlainImport, parseCsv, toCsv, searchItems, sortItems, mergeVaultItems, summarizeItems, localDateStamp,
     SUPPORT_CONFIG, PRO_FEATURES, formatLicenseKey, validateLicenseKey,
     emptyLicenseState, normalizeLicenseState, entitlementsFor };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

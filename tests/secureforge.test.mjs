@@ -525,3 +525,53 @@ test("summaries, local date stamp, service worker optional icons, guide renderin
   const manifest = JSON.parse(read("manifest.webmanifest"));
   assert.ok(manifest.icons.some(i => i.src === "icon.svg"), "SVG icon in manifest for text snapshots");
 });
+
+test("entropy: guessable patterns are never rated strong", () => {
+  // Regression: length x pool-size rated all of these Fair or Strong.
+  for (const weak of ["aaaaaaaaaaaaaaaaaaaa", "abcabcabcabc", "abcdefghijkl",
+    "P@ssw0rd2024", "iloveyou1234", "zxcvbnm12345", "Password123!",
+    "qwertyuiop123", "sunshine2024", "Tr0ub4dor&3"]) {
+    assert.ok(Core.entropyBits(weak) < 40, weak + " must be Weak, got " + Core.entropyBits(weak));
+  }
+  assert.ok(Core.entropyBits("Xk9#mQ2$vL8!pR4&") >= 90, "random mixed password stays strong");
+  // A generated 5-word passphrase from the 128-word list carries about
+  // 35-50 bits, not the ~180 bits a per-character estimate claimed.
+  const phrase = Core.generatePassphrase(5, "-", true, true);
+  assert.ok(Core.entropyBits(phrase) <= 60, "generated passphrase scored per word: " + phrase);
+  assert.ok(Core.entropyBits("correct horse battery staple") >= 40);
+});
+
+test("merge: identical items kept once, newer wins, older never overwrites", () => {
+  const current = [
+    Core.normalizeItem({ id: "a", title: "A", password: "old", createdAt: 500, updatedAt: 1000 }),
+    Core.normalizeItem({ id: "b", title: "B", password: "current", createdAt: 500, updatedAt: 5000 })];
+  const same = Core.mergeVaultItems(current, current.map(i => ({ ...i })), 5000);
+  assert.equal(same.items.length, 2, "re-merging the same backup adds no duplicates");
+  assert.equal(same.added, 0); assert.equal(same.alreadyPresent, 2);
+  const mixed = Core.mergeVaultItems(current, [
+    { id: "a", title: "A", password: "newer", createdAt: 500, updatedAt: 2000 },
+    { id: "b", title: "B", password: "older-backup", createdAt: 500, updatedAt: 4000 },
+    { id: "c", title: "C", password: "added", createdAt: 600, updatedAt: 600 }], 5000);
+  assert.equal(mixed.items.length, 3);
+  assert.equal(mixed.updated, 1); assert.equal(mixed.added, 1); assert.equal(mixed.alreadyPresent, 1);
+  assert.equal(mixed.items.find(i => i.id === "a").password, "newer");
+  assert.equal(mixed.items.find(i => i.id === "b").password, "current", "older backup must not overwrite");
+  const full = Core.mergeVaultItems(current, [
+    { id: "a", title: "A", password: "newer", createdAt: 500, updatedAt: 2000 },
+    { id: "z", title: "Z", createdAt: 600, updatedAt: 600 }], 2);
+  assert.equal(full.updated, 1, "updates still apply at the item limit");
+  assert.equal(full.skipped, 1, "new items beyond the limit are reported skipped");
+});
+
+test("undo failure, auto-lock activity, multi-tab lock, rail layout guards", () => {
+  const app = read("app.js");
+  assert.match(app, /undoNote\(snapshotOk\)/, "undo availability is reported honestly");
+  assert.match(app, /clearUndoSnapshot\(\);\s*\n\s*return false;/, "failed snapshot clears stale undo");
+  assert.match(app, /"wheel", "scroll"/, "scrolling counts as activity");
+  assert.match(app, /pickingFile\) return; \/\/ the OS file picker/, "no auto-lock during file picker");
+  assert.match(app, /addEventListener\("storage"/, "another tab locking guard present");
+  const css = read("style.css");
+  assert.match(css, /\.rail-btn\{flex:1 1 0;min-width:0/, "mobile rail buttons shrink instead of pushing Lock offscreen");
+  assert.match(css, /overflow-wrap:anywhere/, "rail labels wrap inside their button");
+  assert.match(css, /minmax\(min\(272px,100%\),1fr\)/, "grid cannot force a wider layout");
+});

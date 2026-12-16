@@ -255,3 +255,28 @@ a{color:var(--gold-l)}
 .mono-input{font-family:ui-monospace,Consolas,monospace;letter-spacing:.04em;text-transform:uppercase}
 a.btn{text-decoration:none}
 .switch-row .tag{white-space:nowrap;flex:0 0 auto}
+
+/* Narrow screens and large system fonts: every rail destination,
+   including Lock, stays fully on screen and readable. Labels wrap
+   inside their button instead of pushing Lock off the edge. */
+.rail{overflow-y:auto;scrollbar-width:thin}
+.rail-btn{min-width:0;max-width:100%}
+.rail-btn>span:last-child{overflow-wrap:anywhere;line-height:1.15;max-width:100%}
+.lock-btn{position:sticky;bottom:0;background:linear-gradient(180deg,rgba(20,20,28,.96),rgba(11,11,15,.98));z-index:1}
+.badge.warn-badge{color:#ffb3bf;border-color:rgba(217,4,41,.7);font-weight:700}
+.grid{grid-template-columns:repeat(auto-fill,minmax(min(272px,100%),1fr))}
+.two-col{grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}
+.start-grid{grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
+.field-row>*{min-width:0}
+.btn{overflow-wrap:anywhere;text-align:center}
+.lock-card h1,.topbar h2,.box h3,.card h3{overflow-wrap:anywhere}
+@media(max-width:760px){
+  .rail{overflow:visible}
+  .rail-btns{flex:1 1 auto;min-width:0}
+  .rail-btn{flex:1 1 0;min-width:0;padding:.55rem .05rem}
+  .lock-btn{flex:1 1 0;width:auto;position:static}
+  .main{padding-left:.85rem;padding-right:.85rem}
+  .toolbar .search{flex-basis:min(240px,100%)}
+  .detail-row{flex-wrap:wrap}
+  .detail-row .v{text-align:left}
+}

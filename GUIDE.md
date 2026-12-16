@@ -42,17 +42,17 @@ Navigation: every sheet has a **Close** button and a **Back** action; **Escape**
 
 ## Password generator
 
-The **Generator** creates random passwords (8–128 characters, with character-class and ambiguous-character options) or word passphrases, using cryptographically secure randomness with no modulo bias. The strength meter estimates entropy in bits; aim for at least 80 bits for important accounts and far more for the master password. **Use in new login** starts an item with the generated password filled in.
+The **Generator** creates random passwords (8–128 characters, with character-class and ambiguous-character options) or word passphrases, using cryptographically secure randomness with no modulo bias. The strength meter estimates entropy in bits and discounts guessable patterns (common words and leetspeak, keyboard walks, sequences, and repeats); word passphrases are scored per word. Aim for at least 80 bits for important accounts and far more for the master password. **Use in new login** starts an item with the generated password filled in.
 
 ## Locking and auto-lock
 
-Use the **Lock** button whenever you step away. Auto-lock locks the vault after the idle time chosen in **Security** (1–60 minutes, or never — not recommended), and optionally as soon as the app is hidden or backgrounded. A countdown badge shows the remaining time. Locking discards the encryption key and decrypted items from memory and clears the screen.
+Use the **Lock** button whenever you step away. Auto-lock locks the vault after the idle time chosen in **Security** (1–60 minutes, or never — not recommended), and optionally as soon as the app is hidden or backgrounded. Scrolling and reading count as activity, the countdown badge warns during the final 30 seconds, and changing the vault in another tab locks this tab instead of letting it overwrite the newer vault. A countdown badge shows the remaining time. Locking discards the encryption key and decrypted items from memory and clears the screen.
 
 ## Backup and restore (encrypted)
 
 **Security → Export encrypted backup** saves a `.secureforge.json` file containing only ciphertext, protected by your master password. This is the recommended way to back up and to move between Android and Windows. Keep backups in at least two safe places.
 
-**Restore encrypted backup** asks for that backup's master password and verifies it by decrypting, then shows a **preview** (backup date and item counts). Inside an unlocked vault you choose **Merge** (add to the current vault) or **Replace** (use the backup, including its master password). On the lock screen, restore replaces the vault stored on the device — useful after reinstalling. Before any restore or plain import, SecureForge downloads an encrypted **auto-backup** of the current vault and keeps an **undo snapshot** on the device; use **Security → Undo last restore/import** (or the lock-screen button) to go back. Undo also restores the master password from snapshot time.
+**Restore encrypted backup** asks for that backup's master password and verifies it by decrypting, then shows a **preview** (backup date and item counts). Inside an unlocked vault you choose **Merge** (add to the current vault; items already present are kept once, a newer version of the same item replaces the older one, and an older backup never overwrites a newer edit) or **Replace** (use the backup, including its master password). On the lock screen, restore replaces the vault stored on the device — useful after reinstalling. Before any restore or plain import, SecureForge downloads an encrypted **auto-backup** of the current vault and keeps an **undo snapshot** on the device; use **Security → Undo last restore/import** (or the lock-screen button) to go back. Undo also restores the master password from snapshot time. If device storage is too full to save the undo snapshot, SecureForge says so plainly and removes any older snapshot so Undo can never roll back to the wrong vault; keep the downloaded auto-backup in that case.
 
 ## Import and plain export (handle with care)
 
@@ -100,3 +100,11 @@ A.R.J has not published sponsor or crypto payment details for SecureForge yet, s
 - The shared app core can also be installed as a PWA where supported, as an offline foundation; the supported products are the Android and Windows apps.
 
 SecureForge is proprietary software by A.R.J — [github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge). See the `LICENSE` file included with the app.
+
+## Bug reports and contributor credit
+
+A person who submits a valid bug report that A.R.J verifies may opt in to public credit as a development contributor. With explicit consent, the contributor's chosen display name and GitHub profile may be listed in `CONTRIBUTORS.md` and linked from the README or guide.
+
+Credit is never added without both verification and consent. Reporters may remain anonymous or use a pseudonym. Do not include passwords, API keys, private files, personal data, or unredacted security details in a public report. Duplicate, spam, self-promotional, abusive, or unverifiable reports are not eligible for credit.
+
+Contributor credit is recognition only. It does not transfer ownership, copyright, licensing rights, payment rights, or project decision authority. A.R.J remains the owner of this app. A credited contributor may request correction or removal of their public credit. See `CONTRIBUTING.md` for the reporting and opt-in process.

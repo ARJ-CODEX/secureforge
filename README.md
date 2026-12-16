@@ -52,6 +52,14 @@ Unsigned builds may trigger a Windows SmartScreen prompt. Only continue if you o
 - Lock-on-hide clears the screen when the app is backgrounded, but this build does not set Android screenshot/recent-apps protection (`FLAG_SECURE`), so an operating-system recent-apps snapshot taken before locking is outside the app's control. Lock manually before switching apps if that matters to you.
 - Web Crypto requires a secure context; the installed Android (Capacitor, `https://localhost` scheme) and Windows (Electron) shells provide it.
 
+## Bug reports and contributor credit
+
+A person who submits a valid bug report that A.R.J verifies may opt in to public credit as a development contributor. With explicit consent, the contributor's chosen display name and GitHub profile may be listed in `CONTRIBUTORS.md` and linked from the README or guide.
+
+Credit is never added without both verification and consent. Reporters may remain anonymous or use a pseudonym. Do not include passwords, API keys, private files, personal data, or unredacted security details in a public report. Duplicate, spam, self-promotional, abusive, or unverifiable reports are not eligible for credit.
+
+Contributor credit is recognition only. It does not transfer ownership, copyright, licensing rights, payment rights, or project decision authority. A.R.J remains the owner of this app. A credited contributor may request correction or removal of their public credit. See `CONTRIBUTING.md` for the reporting and opt-in process.
+
 ## Distribution and license
 
 SecureForge is proprietary software under the A.R.J License (see [LICENSE](LICENSE)). Because that license is not a free-software license, SecureForge is **not distributed through F-Droid**, whose inclusion policy requires free software; the Android app is distributed as an APK from this repository's releases instead. No F-Droid listing should be trusted unless A.R.J announces one here.

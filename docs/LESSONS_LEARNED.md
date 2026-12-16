@@ -45,3 +45,18 @@ Recorded during the 1.0.0 build for reuse in later FORGE apps.
 - **Authenticate the envelope header.** AES-GCM alone does not bind KDF parameters or the creation date; version 2 uses them as additional data while version 1 stays readable.
 - **Lock-on-hide must know about the file picker.** Backgrounding for the OS picker is not abandonment; suppress hide-locking while picking, and re-check idle time on return because background timers are throttled.
 - **Render caps and per-period caching keep large vaults smooth.** 200 cards at a time plus TOTP codes cached per counter avoid layout and HMAC storms with thousands of items.
+
+## Re-review lessons
+
+- **Flex items do not shrink below their label by default.** A fixed-width Lock button next to content-sized rail buttons slid offscreen at 360px and vanished at large fonts. Every rail button now flexes from a zero basis with `min-width: 0` and wrapping labels; verify with real Chromium at 280-390px and 150%/200% root font size, checking the button's bounding box, not just document scroll width (fixed bars can overflow without widening the document).
+- **Length x pool-size is not entropy.** It rated twenty identical characters "Strong" and a generated 5-word passphrase at ~180 bits. Discount common words/leet, keyboard walks, sequences, and repeats, and score passphrases per word.
+- **Merge by identity and timestamp, not by appending.** Re-merging the same backup duplicated every item. Same id + identical content is kept once; the newer `updatedAt` wins; an older backup never overwrites a newer edit.
+- **A snapshot that failed to write must delete the stale one.** Otherwise Undo silently restores an earlier state while claiming to undo the latest operation. Report the failure and point at the downloaded auto-backup.
+- **Reading is activity, and other tabs are writers.** Scroll/wheel reset the idle timer, the file picker pauses auto-lock, and a `storage` event locks a stale tab before its next save can overwrite a newer vault.
+
+## Contributor credit policy
+
+- Verified bug reporters may opt in to public credit by chosen display name and GitHub profile.
+- Never publish contributor credit without both verification and explicit consent; anonymous and pseudonymous reporting must remain available.
+- Keep private data, secrets, and sensitive security details out of public reports and contributor entries.
+- Credit is recognition only and does not change A.R.J ownership, copyright, licensing, payment, or decision authority.

@@ -168,7 +168,25 @@
       localStorage.setItem(UNDO_KEY, JSON.stringify(
         { label, savedAt: Date.now(), envelope }));
       return true;
-    } catch { return false; }
+    } catch {
+      // Never leave an older snapshot behind: after this restore/import
+      // it would roll back to the wrong vault while looking current.
+      clearUndoSnapshot();
+      return false;
+    }
+  }
+  // Undo availability must never be claimed when the snapshot could not
+  // be written (for example when device storage is full).
+  function undoNote(snapshotOk) {
+    return snapshotOk
+      ? " Undo is available in Security."
+      : " Warning: the undo snapshot could not be saved because device storage is full or unavailable. Keep the downloaded encrypted auto-backup; it is the way back.";
+  }
+  function undoSnapshotState() {
+    let raw = null;
+    try { raw = localStorage.getItem(UNDO_KEY); } catch { return "none"; }
+    if (!raw) return "none";
+    return loadUndoSnapshot() ? "ok" : "corrupt";
   }
   function loadUndoSnapshot() {
     try {
@@ -371,16 +389,17 @@
           (hadVault
             ? "This replaces the vault currently stored on this device. Before replacing, SecureForge downloads an encrypted auto-backup of the current vault and keeps an undo snapshot on this device."
             : "No vault is currently stored on this device.") }))) return;
+      let snapshotOk = true;
       if (hadVault && envelope) {
         download("secureforge-auto-backup-before-restore-" + stamp() + ".secureforge.json",
           JSON.stringify(envelope, null, 2));
-        saveUndoSnapshot("before lock-screen restore");
+        snapshotOk = saveUndoSnapshot("before lock-screen restore");
       }
       persistEnvelope(env);
       envelope = env;
       session = { vault: result.vault, key: result.key, salt: result.salt, iterations: result.iterations };
       enterApp();
-      toast("Encrypted backup restored." + (hadVault ? " Undo is available in Security." : ""));
+      toast("Encrypted backup restored." + (hadVault ? undoNote(snapshotOk) : ""), hadVault && !snapshotOk);
     } catch (e) { toast(e.message, true); }
   }
 
@@ -414,19 +433,31 @@
   }
   function stopTicker() { if (tickTimer) { clearInterval(tickTimer); tickTimer = null; } }
   function tick() {
-    if (!session) return;
+    if (!session || pickingFile) return; // the OS file picker is not inactivity
     const mins = session.vault.settings.autoLockMinutes;
     const badge = $("#autoLockBadge");
     if (mins > 0) {
       const left = mins * 60 - Math.floor((Date.now() - lastActivity) / 1000);
       if (left <= 0) { lockApp("Vault auto-locked after inactivity."); return; }
       badge.textContent = "Auto-lock " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
-    } else badge.textContent = "";
+      badge.classList.toggle("warn-badge", left <= 30);
+      badge.title = left <= 30 ? "Auto-lock is about to lock the vault. Interact with the app to stay unlocked."
+        : "Auto-lock countdown";
+    } else { badge.textContent = ""; badge.classList.remove("warn-badge"); }
     updateTotpDisplays();
   }
   function markActivity() { lastActivity = Date.now(); }
-  ["pointerdown", "keydown", "touchstart"].forEach(ev =>
-    document.addEventListener(ev, () => { if (session) markActivity(); }, { passive: true }));
+  // Reading counts as activity too: scrolling or using the wheel must not
+  // let the vault lock mid-read. Events are cheap timestamp writes.
+  ["pointerdown", "keydown", "touchstart", "touchmove", "wheel", "scroll", "input", "change"].forEach(ev =>
+    document.addEventListener(ev, () => { if (session) markActivity(); }, { passive: true, capture: ev === "scroll" }));
+  // Another tab replacing the vault must not be silently overwritten by
+  // this tab's next save: lock here and make the user unlock the new vault.
+  window.addEventListener("storage", e => {
+    if (e.key !== STORE_KEY || !session) return;
+    if (e.newValue !== JSON.stringify(envelope))
+      lockApp("The vault was changed in another tab, so this tab locked to avoid overwriting it. Unlock to continue.");
+  });
   document.addEventListener("visibilitychange", () => {
     if (!session || pickingFile) return;
     if (document.hidden && session.vault.settings.lockOnHide)
@@ -1114,6 +1145,9 @@
         h("p", { class: "muted", text: "Stored encrypted vault size: " +
           Math.max(1, Math.round((loadEnvelopeRaw() || "").length / 1024)) + " KB. " +
           "If device storage fills up, SecureForge refuses the change and keeps the previous vault instead of pretending it saved." }),
+        undoSnapshotState() === "corrupt"
+          ? h("div", { class: "warn", text: "The saved undo snapshot on this device is damaged and cannot be used. Your current vault and exported encrypted backups are not affected." })
+          : null,
         h("h3", { text: "Import" }),
         h("p", { class: "muted", text: "Import SecureForge JSON, a common vault-export JSON, or CSV (title, username, password, url, notes, category, totp). Imported data is validated and capped before it enters the vault." }),
         h("div", { class: "row-actions" }, [
@@ -1181,7 +1215,7 @@
       const choice = await choiceModal({ title: "Restore preview",
         body: previewText(result.vault, env) + "\n" +
           "Current vault: " + current.total + " item(s).\n\n" +
-          "Merge adds backup items to the current vault (items already present keep their identity; duplicates get new ids). " +
+          "Merge adds backup items to the current vault. Items already present are kept once, a newer version of the same item replaces the older one, and an older backup never overwrites a newer edit. " +
           "Replace discards the current vault items and settings and uses the backup, including its master password. " +
           "Either way, an encrypted auto-backup of the current vault is downloaded first and an undo snapshot is kept in Security.",
         choices: [
@@ -1191,27 +1225,25 @@
       if (!choice) return;
       download("secureforge-auto-backup-before-restore-" + stamp() + ".secureforge.json",
         JSON.stringify(envelope, null, 2));
-      saveUndoSnapshot("before restore (" + choice + ")");
+      const snapshotOk = saveUndoSnapshot("before restore (" + choice + ")");
       if (choice === "replace") {
         persistEnvelope(env);
         envelope = env;
         session = { vault: result.vault, key: result.key, salt: result.salt, iterations: result.iterations };
         totpCache.clear(); renderSettings();
-        toast("Vault replaced from encrypted backup. Undo is available above.");
+        toast("Vault replaced from encrypted backup." + undoNote(snapshotOk), !snapshotOk);
         return;
       }
       const candidate = cloneVault();
-      const seen = new Set(candidate.items.map(i => i.id));
-      let added = 0, skipped = 0;
-      for (const item of result.vault.items) {
-        const copy = Core.normalizeItem({ ...item, id: seen.has(item.id) ? undefined : item.id }, seen);
-        if (copy && candidate.items.length < Core.LIMITS.items) { candidate.items.push(copy); added++; }
-        else skipped++;
-      }
+      const merged = Core.mergeVaultItems(candidate.items, result.vault.items, Core.LIMITS.items);
+      candidate.items = merged.items;
       try { await saveVault(candidate); } catch { return; }
       renderSettings();
-      toast("Merged " + added + " item(s) from the encrypted backup" +
-        (skipped ? "; " + skipped + " skipped (vault item limit)" : "") + ". Undo is available above.");
+      toast("Merged " + result.vault.items.length + " item(s) from the encrypted backup: " +
+        merged.added + " added, " + merged.updated + " updated to the newer version, " +
+        merged.alreadyPresent + " already present" +
+        (merged.skipped ? ", " + merged.skipped + " skipped (vault item limit or invalid)" : "") +
+        "." + undoNote(snapshotOk), !snapshotOk);
     } catch (e) { toast(e.message, true); }
   }
   async function importPlain() {
@@ -1230,7 +1262,7 @@
           "\nImported items are validated, then encrypted into your vault. An encrypted auto-backup is downloaded first and undo is kept in Security. Delete the plain import file securely afterwards." }))) return;
       download("secureforge-auto-backup-before-import-" + stamp() + ".secureforge.json",
         JSON.stringify(envelope, null, 2));
-      saveUndoSnapshot("before plain import");
+      const snapshotOk = saveUndoSnapshot("before plain import");
       const candidate = cloneVault();
       const seen = new Set(candidate.items.map(i => i.id));
       let added = 0, skipped = 0;
@@ -1241,7 +1273,7 @@
       }
       try { await saveVault(candidate); } catch { return; }
       showView("vault");
-      toast("Imported " + added + " item(s)" + (skipped ? "; " + skipped + " skipped (vault item limit)" : "") + ".");
+      toast("Imported " + added + " item(s)" + (skipped ? "; " + skipped + " skipped (vault item limit)" : "") + "." + undoNote(snapshotOk), !snapshotOk);
     } catch (e) { toast(e.message, true); }
   }
   async function plainExport(kind) {
