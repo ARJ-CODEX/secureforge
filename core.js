@@ -38,7 +38,7 @@
   function str(v, max) { return typeof v === "string" ? v.slice(0, max) : ""; }
   function safeUrl(v) {
     const s = str(v, LIMITS.url).trim(); if (!s) return "";
-    try { const u = new URL(s); return (u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password ? u.href : ""; }
+    try { const u = new URL(s); return (u.protocol === "https:" || u.protocol === "http:") && u.hostname && !u.username && !u.password ? u.href : ""; }
     catch { return ""; }
   }
   function normalizeItem(raw, seen) {
@@ -53,7 +53,7 @@
       username: str(raw.username, LIMITS.username),
       password: str(raw.password, LIMITS.password),
       url: safeUrl(raw.url || raw.uri),
-      totpSecret: str(raw.totpSecret || raw.secret, LIMITS.secret).replace(/\s+/g, "").toUpperCase(),
+      totpSecret: str(raw.totpSecret || raw.secret, LIMITS.secret).replace(/[\s-]+/g, "").toUpperCase(),
       totpIssuer: str(raw.totpIssuer || raw.issuer, 120),
       digits: [6, 7, 8].includes(raw.digits) ? raw.digits : 6,
       period: Number.isInteger(raw.period) && raw.period >= 10 && raw.period <= 120 ? raw.period : 30,
@@ -172,7 +172,7 @@
 
   function validateEnvelope(env) {
     if (!env || typeof env !== "object" || Array.isArray(env)) throw new Error("Backup file is not a SecureForge vault.");
-    if (env.format !== "secureforge-vault" || env.version !== 1) throw new Error("Unsupported vault format or version.");
+    if (env.format !== "secureforge-vault" || ![1, 2].includes(env.version)) throw new Error("Unsupported vault format or version.");
     const k = env.kdf, c = env.cipher;
     if (!k || k.name !== "PBKDF2" || k.hash !== "SHA-256") throw new Error("Unsupported key derivation settings.");
     if (!Number.isInteger(k.iterations) || k.iterations < LIMITS.iterationsMin || k.iterations > LIMITS.iterationsMax)
@@ -184,16 +184,29 @@
     if (typeof env.ciphertext !== "string" || env.ciphertext.length < 24) throw new Error("Vault ciphertext is missing.");
     const ct = unb64(env.ciphertext, LIMITS.envelopeBytes);
     if (ct.length < 17) throw new Error("Vault ciphertext is too short.");
-    return { format: "secureforge-vault", version: 1,
+    return { format: "secureforge-vault", version: env.version,
       kdf: { name: "PBKDF2", hash: "SHA-256", iterations: k.iterations, salt: k.salt },
       cipher: { name: "AES-GCM", iv: c.iv }, ciphertext: env.ciphertext,
-      createdAt: Number.isFinite(env.createdAt) ? env.createdAt : null };
+      createdAt: Number.isFinite(env.createdAt) && env.createdAt > 0 && env.createdAt < 4102444800000
+        ? Math.floor(env.createdAt) : null };
   }
-  async function deriveKey(password, salt, iterations) {
+  // Passwords are Unicode-normalized (NFC) before derivation so the same
+  // passphrase typed on keyboards that emit different normalization forms
+  // still unlocks. Decryption falls back to the un-normalized form so
+  // vaults created before this rule keep opening with the exact password.
+  async function deriveKey(password, salt, iterations, raw) {
     if (typeof password !== "string" || password.length < 1 || password.length > 1024) throw new Error("Master password is invalid.");
-    const material = await subtle().importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+    const material = await subtle().importKey("raw", enc.encode(raw ? password : password.normalize("NFC")), "PBKDF2", false, ["deriveKey"]);
     return subtle().deriveKey({ name: "PBKDF2", salt, iterations, hash: "SHA-256" },
       material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  }
+  // Version 2 envelopes authenticate the header (format, KDF parameters,
+  // salt, IV, creation time) as AES-GCM additional data, so no header field
+  // can be altered without decryption failing. Version 1 backups (no AAD)
+  // remain readable; every new save writes version 2.
+  function envelopeAad(env) {
+    return enc.encode(["secureforge-vault", env.version, env.kdf.name, env.kdf.hash,
+      env.kdf.iterations, env.kdf.salt, env.cipher.name, env.cipher.iv, env.createdAt].join("|"));
   }
   async function encryptVault(vault, password, opts) {
     opts = opts || {};
@@ -201,31 +214,52 @@
     const iterations = opts.iterations || KDF_ITERATIONS;
     const key = opts.key || await deriveKey(password, salt, iterations);
     const iv = randomBytes(12); // Fresh IV for every save; never reused with a key.
-    const plain = enc.encode(JSON.stringify(normalizeVault(vault)));
-    const ct = await subtle().encrypt({ name: "AES-GCM", iv }, key, plain);
-    return { envelope: { format: "secureforge-vault", version: 1,
+    const header = { format: "secureforge-vault", version: 2,
       kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: b64(salt) },
-      cipher: { name: "AES-GCM", iv: b64(iv) }, ciphertext: b64(new Uint8Array(ct)),
-      createdAt: Date.now() }, key, salt, iterations };
+      cipher: { name: "AES-GCM", iv: b64(iv) }, createdAt: Date.now() };
+    const plain = enc.encode(JSON.stringify(normalizeVault(vault)));
+    const ct = await subtle().encrypt({ name: "AES-GCM", iv, additionalData: envelopeAad(header) }, key, plain);
+    return { envelope: { ...header, ciphertext: b64(new Uint8Array(ct)) }, key, salt, iterations };
   }
   async function decryptVault(envelope, password) {
     const env = validateEnvelope(envelope);
     const salt = unb64(env.kdf.salt, 64);
-    const key = await deriveKey(password, salt, env.kdf.iterations);
+    const params = { name: "AES-GCM", iv: unb64(env.cipher.iv, 32) };
+    if (env.version >= 2) params.additionalData = envelopeAad(env);
+    const ct = unb64(env.ciphertext, LIMITS.envelopeBytes);
+    let key = await deriveKey(password, salt, env.kdf.iterations);
     let plain;
-    try {
-      plain = await subtle().decrypt({ name: "AES-GCM", iv: unb64(env.cipher.iv, 32) }, key, unb64(env.ciphertext, LIMITS.envelopeBytes));
-    } catch { throw new Error("Wrong master password, or the vault file is damaged or tampered with."); }
+    try { plain = await subtle().decrypt(params, key, ct); }
+    catch {
+      // Legacy fallback: a vault created with a non-NFC password form.
+      if (typeof password !== "string" || password.normalize("NFC") === password)
+        throw new Error("Wrong master password, or the vault file is damaged or tampered with.");
+      key = await deriveKey(password, salt, env.kdf.iterations, true);
+      try { plain = await subtle().decrypt(params, key, ct); }
+      catch { throw new Error("Wrong master password, or the vault file is damaged or tampered with."); }
+    }
     let parsed; try { parsed = JSON.parse(dec.decode(plain)); } catch { throw new Error("Vault contents are damaged."); }
     return { vault: normalizeVault(parsed), key, salt, iterations: env.kdf.iterations };
   }
 
   // ---- Password generator (rejection sampling, no modulo bias) ----
+  // Buffered CSPRNG pool: one getRandomValues call serves many draws,
+  // which keeps bulk generation smooth. Rejection sampling is unchanged.
+  let randomPool = null, randomPoolIndex = 0;
+  function nextRandom32() {
+    if (!randomPool || randomPoolIndex >= randomPool.length) {
+      randomPool = new Uint32Array(256);
+      global.crypto.getRandomValues(randomPool);
+      randomPoolIndex = 0;
+    }
+    return randomPool[randomPoolIndex++];
+  }
   function randomInt(max) {
     if (!Number.isInteger(max) || max < 1 || max > 0x100000000) throw new Error("Invalid random range.");
-    const limit = Math.floor(0x100000000 / max) * max, buf = new Uint32Array(1);
-    do { global.crypto.getRandomValues(buf); } while (buf[0] >= limit);
-    return buf[0] % max;
+    const limit = Math.floor(0x100000000 / max) * max;
+    let value;
+    do { value = nextRandom32(); } while (value >= limit);
+    return value % max;
   }
   function shuffle(arr) { for (let i = arr.length - 1; i > 0; i--) { const j = randomInt(i + 1); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; }
   function generatePassword(opts) {
@@ -268,10 +302,13 @@
   function base32Decode(input) {
     const clean = String(input || "").toUpperCase().replace(/[\s=-]/g, "");
     if (!clean || !/^[A-Z2-7]+$/.test(clean) || clean.length > 512) throw new Error("TOTP secret is not valid Base32.");
+    // Unpadded Base32 lengths mod 8 can only be 0, 2, 4, 5, or 7.
+    if ([1, 3, 6].includes(clean.length % 8)) throw new Error("TOTP secret is not valid Base32.");
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     let bits = 0, value = 0; const out = [];
     for (const ch of clean) { value = (value << 5) | alphabet.indexOf(ch); bits += 5;
       if (bits >= 8) { out.push((value >>> (bits - 8)) & 0xff); bits -= 8; } }
+    if (bits > 0 && (value & ((1 << bits) - 1)) !== 0) throw new Error("TOTP secret is not valid Base32.");
     if (!out.length) throw new Error("TOTP secret is empty.");
     return new Uint8Array(out);
   }
@@ -280,7 +317,7 @@
     const digits = [6, 7, 8].includes(opts.digits) ? opts.digits : 6;
     const period = Number.isInteger(opts.period) && opts.period >= 10 && opts.period <= 120 ? opts.period : 30;
     const algorithm = ["SHA-1", "SHA-256", "SHA-512"].includes(opts.algorithm) ? opts.algorithm : "SHA-1";
-    const timeMs = Number.isFinite(opts.timeMs) ? opts.timeMs : Date.now();
+    const timeMs = Number.isFinite(opts.timeMs) && opts.timeMs >= 0 ? opts.timeMs : Date.now();
     const counter = Math.floor(timeMs / 1000 / period);
     const msg = new Uint8Array(8); let c = BigInt(counter);
     for (let i = 7; i >= 0; i--) { msg[i] = Number(c & 0xffn); c >>= 8n; }
@@ -297,14 +334,21 @@
     const s = str(uri, 2048).trim();
     if (!/^otpauth:\/\/totp\//i.test(s)) throw new Error("Only otpauth://totp/ links are supported.");
     const u = new URL(s);
-    const label = decodeURIComponent(u.pathname.replace(/^\//, ""));
+    let label; try { label = decodeURIComponent(u.pathname.replace(/^\//, "")); }
+    catch { throw new Error("Setup link label is not valid."); }
     const secret = (u.searchParams.get("secret") || "").replace(/\s+/g, "").toUpperCase();
     base32Decode(secret); // validate
     const algoRaw = (u.searchParams.get("algorithm") || "SHA1").toUpperCase().replace("-", "");
+    if (!["SHA1", "SHA256", "SHA512"].includes(algoRaw))
+      throw new Error("Setup link uses an unsupported TOTP algorithm.");
+    const digits = parseInt(u.searchParams.get("digits") || "6", 10);
+    const period = parseInt(u.searchParams.get("period") || "30", 10);
+    if (![6, 7, 8].includes(digits)) throw new Error("Setup link uses an unsupported digit count.");
+    if (!Number.isInteger(period) || period < 10 || period > 120)
+      throw new Error("Setup link uses an unsupported code period.");
     return normalizeItem({ type: "totp", title: label || u.searchParams.get("issuer") || "TOTP account",
       totpSecret: secret, totpIssuer: u.searchParams.get("issuer") || "",
-      digits: parseInt(u.searchParams.get("digits") || "6", 10),
-      period: parseInt(u.searchParams.get("period") || "30", 10),
+      digits, period,
       algorithm: algoRaw === "SHA256" ? "SHA-256" : algoRaw === "SHA512" ? "SHA-512" : "SHA-1",
       category: "Other" });
   }
@@ -327,7 +371,7 @@
   function parsePlainImport(text) {
     if (typeof text !== "string" || !text.trim()) throw new Error("Import file is empty.");
     if (enc.encode(text).length > LIMITS.importBytes) throw new Error("Import file is too large (5 MB limit).");
-    const trimmed = text.trim();
+    const trimmed = text.replace(/^\uFEFF/, "").trim();
     let rawItems = null;
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
       let data; try { data = JSON.parse(trimmed); } catch { throw new Error("Import file is not valid JSON."); }
@@ -335,16 +379,23 @@
       else if (Array.isArray(data.items)) rawItems = data.items.map(it => {
         // Accept a common vault-export shape as well as the SecureForge shape.
         if (it && typeof it === "object" && it.login && typeof it.login === "object") {
-          return { title: it.name, type: "login", username: it.login.username, password: it.login.password,
+          const base = { title: it.name, type: "login", username: it.login.username, password: it.login.password,
             url: Array.isArray(it.login.uris) && it.login.uris[0] ? it.login.uris[0].uri : "",
             totpSecret: typeof it.login.totp === "string" && !it.login.totp.startsWith("otpauth:") ? it.login.totp : "",
             notes: it.notes, favorite: it.favorite === true, category: "Other" };
+          if (typeof it.login.totp === "string" && it.login.totp.startsWith("otpauth:")) {
+            try { const otp = parseOtpauth(it.login.totp);
+              base.totpSecret = otp.totpSecret; base.totpIssuer = otp.totpIssuer;
+              base.digits = otp.digits; base.period = otp.period; base.algorithm = otp.algorithm;
+            } catch { /* keep the login; an unreadable setup link drops only the code */ }
+          }
+          return base;
         }
         return it;
       });
       else throw new Error("JSON import must contain an items array.");
     } else {
-      const rows = parseCsv(text);
+      const rows = parseCsv(text.replace(/^\uFEFF/, ""));
       if (rows.length < 2) throw new Error("CSV import needs a header row and at least one item.");
       const head = rows[0].map(h => h.trim().toLowerCase());
       const idx = names => { for (const n of names) { const i = head.indexOf(n); if (i >= 0) return i; } return -1; };
@@ -364,7 +415,12 @@
     if (!items.length) throw new Error("No valid items were found in the import file.");
     return items;
   }
-  function csvEscape(v) { const s = String(v == null ? "" : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+  function csvEscape(v) {
+    let s = String(v == null ? "" : v);
+    // Neutralize spreadsheet formula injection in readable exports.
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
   function toCsv(items) {
     const head = "title,type,username,password,url,totpSecret,category,favorite,notes";
     const lines = items.map(it => [it.title, it.type, it.username, it.password, it.url, it.totpSecret, it.category, it.favorite ? "true" : "false", it.notes].map(csvEscape).join(","));
@@ -389,11 +445,26 @@
     return list;
   }
 
+  function summarizeItems(items) {
+    const list = Array.isArray(items) ? items : [];
+    return { total: list.length,
+      logins: list.filter(i => i.type === "login").length,
+      totp: list.filter(i => i.type === "totp" || i.totpSecret).length,
+      notes: list.filter(i => i.type === "note").length,
+      favorites: list.filter(i => i.favorite).length };
+  }
+  // Local-calendar date stamp for export file names (not UTC, so the name
+  // matches the user's day near midnight in every time zone).
+  function localDateStamp(date) {
+    const d = date instanceof Date && Number.isFinite(date.getTime()) ? date : new Date();
+    const pad = n => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+  }
   const api = { LIMITS, KDF_ITERATIONS, TYPES, CATEGORIES, WORDS, b64, unb64, uid, safeUrl,
     normalizeItem, normalizeVault, normalizeSettings, emptyVault, validateEnvelope,
     deriveKey, encryptVault, decryptVault, randomInt, generatePassword, generatePassphrase,
     entropyBits, strengthLabel, base32Decode, totpCode, parseOtpauth,
-    parsePlainImport, parseCsv, toCsv, searchItems, sortItems,
+    parsePlainImport, parseCsv, toCsv, searchItems, sortItems, summarizeItems, localDateStamp,
     SUPPORT_CONFIG, PRO_FEATURES, formatLicenseKey, validateLicenseKey,
     emptyLicenseState, normalizeLicenseState, entitlementsFor };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

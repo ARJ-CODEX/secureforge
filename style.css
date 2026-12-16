@@ -49,7 +49,7 @@ label{display:block;font-size:.86rem;color:var(--muted);margin:.85rem 0 .32rem;f
 .btn.ghost{background:transparent}
 .btn.small{padding:.42rem .75rem;min-height:38px;font-size:.9rem;border-radius:10px}
 .btn.block{width:100%}
-.badge{border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:.3rem .7rem;font-size:.8rem;white-space:nowrap}
+.badge{border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:.3rem .7rem;font-size:.84rem;white-space:nowrap}
 .badge:empty{display:none}
 
 /* Lock screen */
@@ -66,7 +66,7 @@ label{display:block;font-size:.86rem;color:var(--muted);margin:.85rem 0 .32rem;f
 .lock-card h1{font-size:2.3rem;letter-spacing:.01em;margin-top:.4rem}
 .lock-card h1 span{color:var(--gold)}
 .tagline{color:var(--muted);margin:.6rem 0 1.1rem}
-.lock-foot{color:#8a7f5c;font-size:.76rem;margin-top:1.3rem}
+.lock-foot{color:#8a7f5c;font-size:.82rem;margin-top:1.3rem}
 .lock-card form{text-align:left}
 .strength{height:8px;background:#23232f;border-radius:99px;overflow:hidden;margin-top:.5rem}
 .strength>i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--red),var(--gold),var(--ok));transition:width .35s var(--ease)}
@@ -121,7 +121,7 @@ label{display:block;font-size:.86rem;color:var(--muted);margin:.85rem 0 .32rem;f
 .stats{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem}
 .stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:.6rem 1rem;min-width:110px}
 .stat b{font-size:1.3rem;color:var(--gold-l);display:block;line-height:1.1}
-.stat span{font-size:.78rem;color:var(--muted)}
+.stat span{font-size:.82rem;color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(272px,1fr));gap:.95rem}
 .card{
   background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
@@ -134,7 +134,7 @@ label{display:block;font-size:.86rem;color:var(--muted);margin:.85rem 0 .32rem;f
 .card h3{font-size:1.08rem;display:flex;gap:.5rem;align-items:center;word-break:break-word}
 .card .sub{color:var(--muted);font-size:.9rem;margin-top:.25rem;word-break:break-all}
 .card .meta{display:flex;gap:.45rem;flex-wrap:wrap;margin-top:.75rem}
-.tag{font-size:.74rem;border:1px solid var(--line);border-radius:999px;padding:.16rem .6rem;color:var(--muted)}
+.tag{font-size:.8rem;border:1px solid var(--line);border-radius:999px;padding:.16rem .6rem;color:var(--muted)}
 .tag.gold{color:var(--gold-l);border-color:rgba(212,175,55,.55)}
 .tag.red{color:#ffb3bf;border-color:rgba(217,4,41,.55)}
 .fav{color:var(--gold-l)}
@@ -172,6 +172,8 @@ label{display:block;font-size:.86rem;color:var(--muted);margin:.85rem 0 .32rem;f
   border-top:3px solid var(--red);border-radius:20px;padding:1.5rem;box-shadow:var(--shadow);animation:rise .35s var(--ease) both;max-height:90dvh;overflow:auto}
 .modal h3{font-size:1.3rem;margin-bottom:.5rem}
 .modal p{color:var(--muted)}
+.modal-body{white-space:pre-line;overflow-wrap:anywhere}
+.render-cap{margin-top:1rem;text-align:center}
 
 /* Generator / settings / guide */
 .two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem}
@@ -206,7 +208,7 @@ input[type=range]{accent-color:var(--gold);padding:0;border:none;background:tran
     padding:.45rem .6rem calc(.45rem + env(safe-area-inset-bottom));border-right:none;border-top:1px solid var(--line)}
   .rail-icon{display:none}
   .rail-btns{flex-direction:row;flex:1}
-  .rail-btn{flex:1;min-height:54px;font-size:.72rem}
+  .rail-btn{flex:1;min-height:54px;font-size:.78rem;padding:.65rem .1rem}
   .lock-btn{margin-top:0;width:auto;flex:0 0 74px}
   .main{padding-bottom:7.5rem}
   .topbar h2{font-size:1.55rem}

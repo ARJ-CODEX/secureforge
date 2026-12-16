@@ -31,26 +31,28 @@
       "Use the Lock button whenever you step away. Auto-lock locks the vault after the idle time you choose in Security, and optionally as soon as the app is hidden or backgrounded. Locking discards the encryption key and decrypted items from memory and clears the screen."] },
     { h: "Backup and restore (encrypted)", p: [
       "Security → Export encrypted backup downloads a .secureforge.json file containing only ciphertext. It is protected by your master password and is the recommended way to back up and to move between Android and Windows.",
-      "Restore asks for that backup's master password, verifies it by decrypting, then lets you merge the items into the current vault or replace the current vault. Keep backups in at least two safe places."] },
+      "Restore asks for that backup's master password, verifies it by decrypting, and shows a preview (backup date and item counts) before you merge the items into the current vault or replace the current vault. Before restoring or importing, SecureForge downloads an encrypted auto-backup of the current vault and keeps an undo snapshot (Security → Undo last restore/import). Keep backups in at least two safe places."] },
     { h: "Import and plain export (handle with care)", p: [
-      "Import accepts SecureForge JSON, a common vault-export JSON shape, and CSV with title/username/password/url/notes/category/totp columns. Hostile or malformed rows are validated, capped, and rendered as plain text, never as HTML.",
+      "Import accepts SecureForge JSON, a common vault-export JSON shape, and CSV with title/username/password/url/notes/category/totp columns (5 MB limit; a vault holds at most 5,000 items). A preview shows what was found before anything is added. Hostile or malformed rows are validated, capped, and rendered as plain text, never as HTML.",
       "Plain JSON/CSV export contains readable passwords. SecureForge warns you and requires explicit confirmation. Only use it to migrate, store it encrypted, and delete it afterwards."] },
     { h: "Changing the master password", p: [
       "Security → Change master password verifies your current password, then re-encrypts the whole vault under a new password with a fresh salt. Old encrypted backups still open with the old password, so replace your backups after changing it."] },
     { h: "Data safety", list: [
-      "Encryption: AES-256-GCM with a fresh random IV on every save; tampering is detected and decryption fails.",
+      "Encryption: AES-256-GCM with a fresh random IV on every save; tampering is detected and decryption fails. Current backups also authenticate their header fields; older backups still restore.",
       "Key derivation: PBKDF2-HMAC-SHA256, 600,000 iterations, 32-byte random salt, following OWASP guidance.",
       "The vault file at rest is ciphertext only. An unlocked device, malware, or a weak master password can still compromise it — keep your device locked and updated.",
-      "Clipboard clearing is best-effort: some platforms restrict clipboard access, and other apps may read the clipboard while a secret is on it."] },
+      "Clipboard clearing is best-effort: some platforms restrict clipboard access, and other apps may read the clipboard while a secret is on it. Locking also attempts to clear a copied secret.",
+      "If device storage is full, SecureForge refuses the change and keeps the previous vault instead of reporting a save that did not happen.",
+      "Lock-on-hide clears the screen when backgrounded, but this build does not set Android screenshot/recent-apps protection; lock manually before switching apps if that concerns you."] },
     { h: "Pro, license key, and support", p: [
-      "Free is the complete vault: unlimited logins, two-factor codes, and secure notes, the generator, encrypted backup and restore, import, and plain export. Nothing already in the app is locked behind Pro.",
+      "Free is the complete vault: up to 5,000 logins, two-factor codes, and secure notes, the generator, encrypted backup and restore, import, and plain export. Nothing already in the app is locked behind Pro.",
       "The Pro tab shows your current plan and the planned Pro extras (vault health report, priority support, early access builds). Pro is not on sale in this build and no payment is taken inside SecureForge.",
       "If A.R.J has issued you a license key (SFPRO-XXXX-XXXX-XXXX-XXXX), enter it under Pro → License key. SecureForge works offline, so the key is checked on your device for format and checksum only; the app cannot verify a purchase and contacts no server. Only the key's last group and a fingerprint are kept, inside your encrypted vault. Remove Pro from this device returns to Free without touching your items.",
       "A.R.J has not published sponsor or crypto payment details for SecureForge yet, so those buttons are disabled placeholders. Do not send money or crypto to any address or link claiming to be SecureForge; real details will only ever appear in the app and at github.com/ARJ-CODEX/secureforge. For help, use github.com/ARJ-CODEX/secureforge/issues and never post passwords or secrets there."] },
     { h: "Troubleshooting", list: [
       "“Wrong master password”: check caps lock and keyboard layout. There is no recovery if the password is truly forgotten; restore an encrypted backup whose password you know.",
       "TOTP codes rejected: confirm the device clock is set automatically; TOTP depends on accurate time. Also confirm digits, period, and algorithm match the service (usually 6 digits, 30 seconds, SHA-1).",
-      "Import rejected: files are limited to 5 MB and 5,000 items; CSV needs a title or name column.",
+      "Import rejected: files are limited to 5 MB, a vault holds at most 5,000 items, and CSV needs a title or name column.",
       "Vault looks empty after reinstall: the local vault was removed with the app. Restore your encrypted backup."] },
     { h: "Platform notes", p: [
       "Android builds are packaged with Capacitor; the vault uses the WebView's Web Crypto in a secure context and works offline. Windows builds use a hardened Electron shell (sandboxed renderer, context isolation, no Node access for the page) packaged as an NSIS installer and a portable executable.",

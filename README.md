@@ -27,14 +27,14 @@ Unsigned builds may trigger a Windows SmartScreen prompt. Only continue if you o
 
 ## Features
 
-- **Encrypted vault** — AES-256-GCM with a fresh random IV on every save; key derived with PBKDF2-HMAC-SHA256 at **600,000 iterations** (OWASP guidance) and a 32-byte random salt. Tampering is detected.
+- **Encrypted vault** — AES-256-GCM with a fresh random IV on every save; key derived with PBKDF2-HMAC-SHA256 at **600,000 iterations** (OWASP guidance) and a 32-byte random salt. Tampering is detected, and current (version 2) envelopes also authenticate their header fields as AES-GCM additional data; older version 1 backups remain readable.
 - **Logins, TOTP, secure notes** — live RFC 6238 TOTP codes with countdown, `otpauth://` link parsing, SHA-1/256/512, 6–8 digits.
 - **Generator** — random passwords (8–128 chars, character classes, ambiguous-character control) and word passphrases, with entropy estimates. Cryptographically secure randomness, no modulo bias.
 - **Organize** — instant search, categories, favorites, type filters, sorting.
-- **Auto-lock** — idle timeout (1–60 minutes), lock-on-hide, manual lock; locking discards keys and decrypted data from memory.
-- **Clipboard timeout** — copied secrets are cleared after your chosen delay where the platform permits.
-- **Encrypted backup/restore** — ciphertext-only `.secureforge.json` files; move your vault between Android and Windows.
-- **Import** — SecureForge JSON, common vault-export JSON, and CSV, with hostile-data validation and caps.
+- **Auto-lock** — idle timeout (1–60 minutes), lock-on-hide, manual lock; locking drops keys and decrypted data and clears the screen (JavaScript cannot guarantee physical memory wiping — see limits).
+- **Clipboard timeout** — copied secrets are cleared after your chosen delay, and on lock, where the platform permits.
+- **Encrypted backup/restore** — ciphertext-only `.secureforge.json` files; move your vault between Android and Windows. Restore shows a preview (item counts and backup date) before merge or replace, downloads an encrypted auto-backup of the current vault first, and keeps an on-device undo snapshot.
+- **Import** — SecureForge JSON, common vault-export JSON, and CSV, with hostile-data validation, caps (5 MB, 5,000 items per vault), a preview, auto-backup, and undo.
 - **Plain export with strong warnings** — JSON/CSV migration export requires typing `EXPORT`.
 - **Change master password** — re-encrypts the vault under a fresh salt.
 - **Complete guide** — in the app and in [GUIDE.md](GUIDE.md).
@@ -43,10 +43,18 @@ Unsigned builds may trigger a Windows SmartScreen prompt. Only continue if you o
 
 ## Security model and limits
 
-- The master password is never stored. **There is no password reset** — a forgotten master password means the vault cannot be recovered. Keep encrypted backups.
+- The master password is never stored, and there is no separate password verifier to steal: a password is proven only by successful AES-GCM decryption. **There is no password reset** — a forgotten master password means the vault cannot be recovered. Keep encrypted backups.
 - At rest, only ciphertext is stored. An unlocked device, malware, or a weak master password can still compromise the vault.
-- Clipboard clearing is best-effort because platforms restrict clipboard access.
+- Key derivation is PBKDF2-HMAC-SHA256 at 600,000 iterations because that is the password KDF Web Crypto provides; it is not memory-hard like Argon2id, so a long master passphrase matters. A fresh random 96-bit IV is used on every save and the salt is replaced when the master password changes.
+- If device storage is full or unavailable, a change is refused and the previous vault is kept — SecureForge never reports a save that did not happen. Export an encrypted backup if you see that warning.
+- Clipboard clearing is best-effort because platforms restrict clipboard access and other apps may read the clipboard while a secret is on it. Locking also attempts to clear a secret SecureForge copied.
+- TOTP codes depend on the device clock being correct (automatic time); the time zone does not affect codes.
+- Lock-on-hide clears the screen when the app is backgrounded, but this build does not set Android screenshot/recent-apps protection (`FLAG_SECURE`), so an operating-system recent-apps snapshot taken before locking is outside the app's control. Lock manually before switching apps if that matters to you.
 - Web Crypto requires a secure context; the installed Android (Capacitor, `https://localhost` scheme) and Windows (Electron) shells provide it.
+
+## Distribution and license
+
+SecureForge is proprietary software under the A.R.J License (see [LICENSE](LICENSE)). Because that license is not a free-software license, SecureForge is **not distributed through F-Droid**, whose inclusion policy requires free software; the Android app is distributed as an APK from this repository's releases instead. No F-Droid listing should be trusted unless A.R.J announces one here.
 
 ## Building
 

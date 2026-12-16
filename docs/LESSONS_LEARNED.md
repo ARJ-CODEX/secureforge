@@ -36,3 +36,12 @@ Recorded during the 1.0.0 build for reuse in later FORGE apps.
 - **Store the minimum license state.** Only the key's last group, a fingerprint, and activation date are kept, inside the encrypted vault (so encrypted backups carry the entitlement and plain exports never do); the full key is never persisted.
 - **Placeholders must be visibly disabled and anti-scam.** Sponsor/crypto buttons stay disabled with "not configured yet" labels until the owner supplies real details, plus an explicit warning not to send funds to addresses claiming to be the app. Inventing a wallet or checkout to look finished would endanger users.
 - **Entitlement state is hostile input too.** License state restored from a backup is normalized (plan/status/last-group/fingerprint shapes) before it can switch any flag on, and unknown shapes fall back to Free.
+
+## Verification pass lessons
+
+- **Mutate-then-save is a false-success bug.** Changing in-memory state before `localStorage.setItem` means a quota failure leaves the screen showing data that was never persisted. Build a candidate, encrypt, write, and only then commit; every caller (editor, settings, license, import, restore, password change) follows the same transaction.
+- **Overwrite needs preview + auto-backup + undo.** Decrypting a backup is not consent to replace: show counts/date, download an encrypted auto-backup, and keep a ciphertext-only undo snapshot. Undo must also clear on vault deletion so deleted data cannot resurrect.
+- **Optional assets must not be in `cache.addAll`.** One missing icon rejects the whole service-worker install. Required shell assets use `addAll`; optional binaries use `Promise.allSettled`, and offline asset misses return 504 instead of HTML.
+- **Authenticate the envelope header.** AES-GCM alone does not bind KDF parameters or the creation date; version 2 uses them as additional data while version 1 stays readable.
+- **Lock-on-hide must know about the file picker.** Backgrounding for the OS picker is not abandonment; suppress hide-locking while picking, and re-check idle time on return because background timers are throttled.
+- **Render caps and per-period caching keep large vaults smooth.** 200 cards at a time plus TOTP codes cached per counter avoid layout and HMAC storms with thousands of items.

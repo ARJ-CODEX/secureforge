@@ -92,14 +92,42 @@ const setVal = (sel, val) => evaluate(`(() => { const el = document.querySelecto
   el.focus(); el.value = ${JSON.stringify(val)};
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true })); return el.value; })()`);
-const clickText = text => evaluate(`(() => { const els = [...document.querySelectorAll("button")];
+const clickText = text => evaluate(`(() => { const els = [...document.querySelectorAll("button")]
+    .filter(b => b.getClientRects().length > 0);
   const el = els.find(b => b.textContent.trim().startsWith(${JSON.stringify(text)}));
   if (!el) return false; el.click(); return true; })()`);
 
+async function setFileInput(filePath) {
+  const doc = await send("DOM.getDocument", {});
+  const node = await send("DOM.querySelector",
+    { nodeId: doc.result.root.nodeId, selector: 'input[type="file"]' });
+  if (!node.result.nodeId) throw new Error("file input not found");
+  await send("DOM.setFileInputFiles", { nodeId: node.result.nodeId, files: [filePath] });
+}
+const suppressFilePicker = () => evaluate(`(() => {
+  window.__origFileClick = HTMLInputElement.prototype.click;
+  HTMLInputElement.prototype.click = function () {
+    if (this.type !== "file") return window.__origFileClick.call(this);
+  };
+  return true; })()`);
+const restoreFilePicker = () => evaluate(
+  `HTMLInputElement.prototype.click = window.__origFileClick; true`);
+
 try {
   await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
+  await send("DOM.enable");
+  // Track live timers so the test can prove locking leaves no zombie timers.
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.__timers = { intervals: new Set(), timeouts: new Set() };
+    const _si = window.setInterval.bind(window), _ci = window.clearInterval.bind(window);
+    const _st = window.setTimeout.bind(window), _ct = window.clearTimeout.bind(window);
+    window.setInterval = (fn, ms, ...a) => { const id = _si(fn, ms, ...a); window.__timers.intervals.add(id); return id; };
+    window.clearInterval = id => { window.__timers.intervals.delete(id); _ci(id); };
+    window.setTimeout = (fn, ms, ...a) => { const id = _st((...x) => { window.__timers.timeouts.delete(id); fn(...x); }, ms, ...a); window.__timers.timeouts.add(id); return id; };
+    window.clearTimeout = id => { window.__timers.timeouts.delete(id); _ct(id); };
+  ` });
   await send("Network.enable");
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: base });
   await waitFor(`document.querySelector("#setupPw")`, "setup screen");
   check(await evaluate(`document.title.includes("SecureForge")`), "title");
@@ -112,7 +140,7 @@ try {
   check(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth + 1`),
     "no horizontal overflow (mobile first run)");
   await screenshot("screenshot-setup-mobile.png");
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await screenshot("screenshot-lock-desktop.png");
 
   // Create vault (real 600k-iteration KDF in Chromium).
@@ -234,6 +262,8 @@ try {
     "guide starts with quick-start steps");
   check(await evaluate(`document.querySelector("#panel-guide").textContent.includes("Android") &&
     document.querySelector("#panel-guide").textContent.includes("Windows")`), "guide covers Android + Windows install");
+  check(await evaluate(`!document.querySelector("#panel-guide").textContent.includes("**")`),
+    "in-app guide renders structured text, not raw markdown");
   await screenshot("screenshot-guide-desktop.png");
 
   // Pro & Support: free plan, honest placeholders, license activation.
@@ -293,6 +323,130 @@ try {
   await evaluate(`document.querySelector('[data-view="vault"]').click()`);
   await waitFor(`document.querySelectorAll(".card").length === 2`, "items intact after Pro removal");
 
+  // ---- Storage quota: a failed save must roll back, never fake success ----
+  const envelopeBeforeQuota = await evaluate(`localStorage.getItem("secureforge.vault.v1")`);
+  await evaluate(`(() => { window.__origSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function () { throw new DOMException("quota", "QuotaExceededError"); };
+    return true; })()`);
+  await clickText("+ Add item");
+  await waitFor(`document.querySelector(".sheet")`, "quota editor");
+  await evaluate(`(() => { const el = document.querySelector('.sheet input[placeholder^="e.g."]');
+    el.value = "Quota Victim"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await clickText("Add to vault");
+  await waitFor(`document.querySelector(".toast.err")`, "quota error toast");
+  check(await evaluate(`document.querySelector(".toast.err").textContent.includes("Nothing was changed")`),
+    "quota failure warns and promises rollback");
+  await evaluate(`Storage.prototype.setItem = window.__origSetItem; true`);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await waitFor(`document.querySelector(".modal")`, "quota discard confirm");
+  await clickText("Discard changes");
+  await waitFor(`!document.querySelector(".sheet")`, "quota editor closed");
+  check(await evaluate(`document.querySelectorAll(".card").length === 2 &&
+    ![...document.querySelectorAll(".card")].some(c => c.textContent.includes("Quota Victim"))`),
+    "quota rollback: item not added");
+  check(await evaluate(`localStorage.getItem("secureforge.vault.v1")`) === envelopeBeforeQuota,
+    "quota rollback: stored envelope unchanged");
+
+  // ---- Plain import preview + undo ----
+  const importPath = "/tmp/secureforge-import-test.csv";
+  fs.writeFileSync(importPath,
+    "title,username,password,url,notes,category,totp\nImported Site,imp-user,imp-pass,https://imp.example,note,Work,JBSWY3DPEHPK3PXP\n");
+  await evaluate(`document.querySelector('[data-view="settings"]').click()`);
+  await waitFor(`document.querySelector("#panel-settings").textContent.includes("Import JSON")`, "settings import");
+  await suppressFilePicker();
+  await clickText("Import JSON / CSV…");
+  await waitFor(`document.querySelector('input[type="file"]')`, "import file input");
+  await setFileInput(importPath);
+  await waitFor(`document.querySelector(".modal")?.textContent.includes("Import preview")`, "import preview modal", 15000);
+  check(await evaluate(`document.querySelector(".modal").textContent.includes("Items found: 1")`),
+    "import preview shows counts before adding");
+  await clickText("Import items");
+  await waitFor(`document.querySelectorAll(".card").length === 3`, "imported card", 15000);
+  await restoreFilePicker();
+  check(true, "plain import added the previewed item");
+  await evaluate(`document.querySelector('[data-view="settings"]').click()`);
+  await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Undo last restore/import"))`,
+    "undo button after import");
+  await clickText("Undo last restore/import");
+  await waitFor(`document.querySelector(".modal")`, "undo confirm");
+  await clickText("Restore previous vault");
+  await waitFor(`document.querySelector("#unlockPw")`, "locked after undo", 15000);
+  await setVal("#unlockPw", "correct horse battery staple 42");
+  await clickText("Unlock vault");
+  await waitFor(`document.querySelectorAll(".card").length === 2`, "undo restored 2 items", 30000);
+  check(true, "undo snapshot rolls back the import");
+
+  // ---- Encrypted restore preview (merge) + undo ----
+  const backupPath = "/tmp/secureforge-backup-test.secureforge.json";
+  fs.writeFileSync(backupPath, await evaluate(`localStorage.getItem("secureforge.vault.v1")`));
+  await evaluate(`document.querySelector('[data-view="settings"]').click()`);
+  await suppressFilePicker();
+  await clickText("Restore encrypted backup");
+  await waitFor(`document.querySelector('input[type="file"]')`, "restore file input");
+  await setFileInput(backupPath);
+  await waitFor(`document.querySelector(".modal input[type=password]")`, "backup password modal", 15000);
+  await evaluate(`(() => { const el = document.querySelector(".modal input[type=password]");
+    el.value = "correct horse battery staple 42";
+    el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await clickText("Decrypt backup");
+  await waitFor(`document.querySelector(".modal")?.textContent.includes("Restore preview")`, "restore preview modal", 30000);
+  check(await evaluate(`(() => { const t = document.querySelector(".modal").textContent;
+    return t.includes("Items: 2") && t.includes("Current vault: 2") && t.includes("auto-backup"); })()`),
+    "restore preview shows backup + current counts and auto-backup");
+  await screenshot("screenshot-restore-preview-desktop.png");
+  await clickText("Merge into current vault");
+  await waitFor(`document.body.textContent.includes("Merged 2 item(s)")`, "merge toast", 15000);
+  await restoreFilePicker();
+  await clickText("Undo last restore/import");
+  await waitFor(`document.querySelector(".modal")`, "restore undo confirm");
+  await clickText("Restore previous vault");
+  await waitFor(`document.querySelector("#unlockPw")`, "locked after restore undo", 15000);
+  await setVal("#unlockPw", "correct horse battery staple 42");
+  await clickText("Unlock vault");
+  await waitFor(`document.querySelectorAll(".card").length === 2`, "restore undo back to 2", 30000);
+  check(true, "restore merge + undo round-trip");
+
+  // ---- Heavy volume: 3,000 items, render cap, search timing ----
+  const tSeed0 = Date.now();
+  await evaluate(`(async () => {
+    const Core = window.SecureForgeCore;
+    const env = JSON.parse(localStorage.getItem("secureforge.vault.v1"));
+    const { vault } = await Core.decryptVault(env, "correct horse battery staple 42");
+    for (let i = vault.items.length; i < 3000; i++)
+      vault.items.push(Core.normalizeItem({ title: "Bulk Account " + i,
+        username: "bulk" + i + "@example.com", password: "bulk-pw-" + i,
+        totpSecret: i % 3 === 0 ? "JBSWY3DPEHPK3PXP" : "", category: "Bulk" }));
+    const out = await Core.encryptVault(vault, "correct horse battery staple 42", {});
+    localStorage.setItem("secureforge.vault.v1", JSON.stringify(out.envelope));
+    return vault.items.length; })()`);
+  console.log("seeded 3000-item vault in", Date.now() - tSeed0, "ms");
+  await evaluate(`document.querySelector("#lockNowBtn").click()`);
+  await waitFor(`document.querySelector("#unlockPw")`, "lock before bulk unlock");
+  check(await evaluate(`window.__timers.intervals.size === 0`),
+    "no zombie interval timers after lock");
+  const tUnlock0 = Date.now();
+  await setVal("#unlockPw", "correct horse battery staple 42");
+  await clickText("Unlock vault");
+  await waitFor(`document.querySelectorAll(".card").length === 200`, "render cap 200 cards", 30000);
+  console.log("bulk unlock+render ms:", Date.now() - tUnlock0);
+  check(await evaluate(`document.body.textContent.includes("Showing the first 200 of 3000")`),
+    "render cap note with 3,000 items");
+  const tSearch0 = Date.now();
+  await setVal("#vaultSearch", "Bulk Account 2999");
+  await waitFor(`document.querySelectorAll(".card").length === 1`, "bulk search narrows", 15000);
+  console.log("bulk search ms:", Date.now() - tSearch0);
+  check(true, "search over 3,000 items narrows to one card");
+  await setVal("#vaultSearch", "");
+  // Repeated view switching (long-session soak, small).
+  for (let i = 0; i < 12; i++) {
+    for (const v of ["generator", "settings", "guide", "pro", "vault"])
+      await evaluate(`document.querySelector('[data-view="${v}"]').click()`);
+  }
+  await waitFor(`document.querySelectorAll(".card").length === 200`, "vault after soak", 15000);
+  check(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth + 1`),
+    "no horizontal overflow (desktop, 3,000 items)");
+  await screenshot("screenshot-vault-bulk-desktop.png");
+
   // Mobile viewport + reduced motion.
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -310,7 +464,7 @@ try {
   await screenshot("screenshot-lock-mobile.png");
 
   // Offline reload via service worker (foundation check).
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await evaluate(`navigator.serviceWorker.ready.then(() => true)`);
   await new Promise(r => setTimeout(r, 800));
   await send("Network.emulateNetworkConditions",

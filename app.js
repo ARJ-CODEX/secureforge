@@ -4,6 +4,7 @@
   "use strict";
   const Core = window.SecureForgeCore;
   const STORE_KEY = "secureforge.vault.v1";
+  const UNDO_KEY = "secureforge.vault.undo.v1"; // previous ciphertext only, for restore/import undo
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
@@ -15,6 +16,8 @@
   let tickTimer = null, clipboardTimer = null, clipboardValue = null;
   let sheetState = null;      // { kind, itemId, dirty, snapshot }
   let modalResolve = null;
+  let pickingFile = false;    // suppress lock-on-hide while the OS file picker is open
+  const totpCache = new Map(); // itemId -> { counter, code } avoids re-signing every second
   const gen = { mode: "password", length: 20, lower: true, upper: true, digits: true,
     symbols: true, ambiguous: false, words: 5, separator: "-", capitalize: true, number: true, value: "" };
 
@@ -47,7 +50,8 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
-  function stamp() { return new Date().toISOString().slice(0, 10); }
+  function stamp() { return Core.localDateStamp(); }
+  function cloneVault(vault) { return JSON.parse(JSON.stringify(vault || session.vault)); }
 
   // ---------- Modal ----------
   function closeModal(result) {
@@ -66,7 +70,7 @@
       const cancelBtn = h("button", { class: "btn ghost", text: "Cancel", onclick: () => closeModal(false) });
       const modal = h("div", { class: "modal", role: "alertdialog", "aria-modal": "true", "aria-label": opts.title }, [
         h("h3", { text: opts.title }),
-        h("p", { text: opts.body }),
+        h("p", { class: "modal-body", text: opts.body }),
         input ? h("label", { text: "Type " + opts.typed + " to continue" }) : null, input,
         h("div", { class: "row-actions" }, [cancelBtn, okBtn])
       ]);
@@ -74,6 +78,25 @@
       back.addEventListener("mousedown", e => { if (e.target === back) closeModal(false); });
       root.replaceChildren(back);
       (input || cancelBtn).focus();
+    });
+  }
+  // Multi-choice modal (e.g. Merge / Replace / Cancel). Resolves the chosen
+  // value, or null when cancelled. Body text may contain line breaks.
+  function choiceModal(opts) {
+    return new Promise(resolve => {
+      modalResolve = resolve;
+      const buttons = opts.choices.map(c =>
+        h("button", { class: "btn " + (c.kind || ""), text: c.label,
+          onclick: () => closeModal(c.value) }));
+      buttons.push(h("button", { class: "btn ghost", text: "Cancel", onclick: () => closeModal(null) }));
+      const modal = h("div", { class: "modal", role: "alertdialog", "aria-modal": "true", "aria-label": opts.title }, [
+        h("h3", { text: opts.title }), h("p", { class: "modal-body", text: opts.body }),
+        h("div", { class: "row-actions" }, buttons)
+      ]);
+      const back = h("div", { class: "modal-back" }, [modal]);
+      back.addEventListener("mousedown", e => { if (e.target === back) closeModal(null); });
+      $("#modalRoot").replaceChildren(back);
+      buttons[buttons.length - 1].focus();
     });
   }
   function promptPasswordModal(title, body) {
@@ -108,12 +131,80 @@
       return { status: "ok" };
     } catch (e) { return { status: "corrupt", error: e.message, raw }; }
   }
-  async function saveVault() {
-    const result = await Core.encryptVault(session.vault, null,
+  function loadEnvelopeRaw() {
+    try { return localStorage.getItem(STORE_KEY); } catch { return null; }
+  }
+  // Persist an envelope, throwing a clear error on quota/unavailable
+  // storage. Callers must commit in-memory state only after this succeeds,
+  // so a failed save never looks successful and never half-applies.
+  function persistEnvelope(env) {
+    const text = JSON.stringify(env);
+    try { localStorage.setItem(STORE_KEY, text); }
+    catch {
+      toast("Could not save: device storage is full or unavailable (" +
+        Math.round(text.length / 1024) + " KB vault). Nothing was changed. " +
+        "Free space or export an encrypted backup now.", true);
+      throw new Error("storage");
+    }
+    return text;
+  }
+  // Transactional save: encrypt the candidate vault, write it, and only
+  // then commit it as the live vault. On failure the live vault, the stored
+  // envelope, and the screen all keep the previous state (rollback).
+  async function saveVault(candidate) {
+    const next = candidate || session.vault;
+    const result = await Core.encryptVault(next, null,
       { key: session.key, salt: session.salt, iterations: session.iterations });
+    persistEnvelope(result.envelope);
     envelope = result.envelope;
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(envelope)); }
-    catch { toast("Could not save: device storage is full or unavailable. Export an encrypted backup now.", true); throw new Error("storage"); }
+    session.vault = Core.normalizeVault(next);
+    totpCache.clear();
+  }
+  // Keep the previous ciphertext so a restore/import can be undone. Only
+  // ciphertext is stored, under its own key, with a label and time.
+  function saveUndoSnapshot(label) {
+    if (!envelope) return false;
+    try {
+      localStorage.setItem(UNDO_KEY, JSON.stringify(
+        { label, savedAt: Date.now(), envelope }));
+      return true;
+    } catch { return false; }
+  }
+  function loadUndoSnapshot() {
+    try {
+      const raw = localStorage.getItem(UNDO_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      return { label: String(data.label || "previous vault").slice(0, 80),
+        savedAt: Number.isFinite(data.savedAt) ? data.savedAt : null,
+        envelope: Core.validateEnvelope(data.envelope) };
+    } catch { return null; }
+  }
+  function clearUndoSnapshot() { try { localStorage.removeItem(UNDO_KEY); } catch {} }
+  async function undoLastRestore() {
+    const snap = loadUndoSnapshot();
+    if (!snap) { toast("There is no undo snapshot on this device.", true); return; }
+    const when = snap.savedAt ? new Date(snap.savedAt).toLocaleString() : "an earlier time";
+    if (!(await confirmModal({ title: "Undo and restore previous vault?", danger: true,
+      okLabel: "Restore previous vault",
+      body: "This replaces the current device vault with the encrypted snapshot saved " + when +
+        " (" + snap.label + "), including its master password at that time. " +
+        "Changes made since then will be lost. You will need to unlock again." }))) return;
+    try { persistEnvelope(snap.envelope); } catch { return; }
+    clearUndoSnapshot();
+    envelope = snap.envelope;
+    lockApp("Previous vault restored. Unlock with its master password.");
+    renderLock();
+  }
+  function previewText(vault, env) {
+    const sum = Core.summarizeItems(vault.items);
+    const created = env && env.createdAt
+      ? new Date(env.createdAt).toLocaleString() +
+        (env.version >= 2 ? " (authenticated)" : " (date not authenticated in this older backup)")
+      : "unknown";
+    return "Backup created: " + created + "\n" +
+      "Items: " + sum.total + " (" + sum.logins + " logins, " + sum.totp +
+      " with two-factor codes, " + sum.notes + " secure notes, " + sum.favorites + " favorites)";
   }
 
   // ---------- Lock screen ----------
@@ -156,6 +247,7 @@
             if (await confirmModal({ title: "Erase damaged vault?", danger: true, typed: "ERASE",
               body: "This permanently deletes the stored vault data on this device. Encrypted backups you exported elsewhere are not affected." })) {
               try { localStorage.removeItem(STORE_KEY); } catch {}
+              clearUndoSnapshot();
               envelope = null; renderLock();
             } } })
         ]));
@@ -194,15 +286,16 @@
         e.preventDefault(); err.replaceChildren();
         const fail = m => err.appendChild(h("div", { class: "error", role: "alert", text: m }));
         if (pw.value.length < 12) { fail("Master password must be at least 12 characters. A passphrase of several words is stronger and easier to remember."); pw.focus(); return; }
+        if (pw.value.length > 1024) { fail("Master password must be at most 1,024 characters."); pw.focus(); return; }
         if (pw.value !== pw2.value) { fail("Passwords do not match."); pw2.focus(); return; }
         if (!ack.checked) { fail("Please tick the box to confirm you understand there is no password recovery."); ack.focus(); return; }
         btn.disabled = true; btn.textContent = "Deriving key (600,000 iterations)…";
         try {
-          session = { vault: Core.emptyVault(), key: null, salt: null, iterations: Core.KDF_ITERATIONS };
-          const result = await Core.encryptVault(session.vault, pw.value, {});
-          session.key = result.key; session.salt = result.salt; session.iterations = result.iterations;
+          const fresh = Core.emptyVault();
+          const result = await Core.encryptVault(fresh, pw.value, {});
+          persistEnvelope(result.envelope); // commit only after the write succeeds
+          session = { vault: fresh, key: result.key, salt: result.salt, iterations: result.iterations };
           envelope = result.envelope;
-          localStorage.setItem(STORE_KEY, JSON.stringify(envelope));
           pw.value = pw2.value = "";
           enterApp();
           toast("Vault created. Choose what to add first.");
@@ -221,7 +314,9 @@
       h("h2", { class: "lock-heading", text: "Unlock your vault" }),
       h("label", { for: "unlockPw", text: "Master password" }), passwordField(pw, "master password"), err, btn,
       h("p", { class: "muted", text: "Forgot it? There is no reset. You can restore an encrypted backup whose password you know." }),
-      h("button", { class: "btn ghost block", type: "button", text: "Restore encrypted backup instead", onclick: () => restoreFromLock() })
+      h("button", { class: "btn ghost block", type: "button", text: "Restore encrypted backup instead", onclick: () => restoreFromLock() }),
+      loadUndoSnapshot() ? h("button", { class: "btn ghost block", type: "button",
+        text: "Undo last restore/import", onclick: () => undoLastRestore() }) : null
     ]);
     form.addEventListener("submit", async e => {
       e.preventDefault(); err.replaceChildren();
@@ -243,13 +338,16 @@
   }
 
   async function pickFile(accept) {
-    return new Promise(resolve => {
-      const input = h("input", { type: "file", accept, class: "sr-only", "aria-label": "Choose file" });
-      document.body.appendChild(input);
-      input.addEventListener("change", () => { const f = input.files[0] || null; input.remove(); resolve(f); });
-      input.addEventListener("cancel", () => { input.remove(); resolve(null); });
-      input.click();
-    });
+    pickingFile = true;
+    try {
+      return await new Promise(resolve => {
+        const input = h("input", { type: "file", accept, class: "sr-only", "aria-label": "Choose file" });
+        document.body.appendChild(input);
+        input.addEventListener("change", () => { const f = input.files[0] || null; input.remove(); resolve(f); });
+        input.addEventListener("cancel", () => { input.remove(); resolve(null); });
+        input.click();
+      });
+    } finally { pickingFile = false; markActivity(); }
   }
   async function readFileText(file, maxBytes) {
     if (!file) return null;
@@ -267,18 +365,28 @@
         "Enter the master password that protects this backup. Restoring replaces the vault stored on this device.");
       if (!password) return;
       const result = await Core.decryptVault(env, password);
-      if (!(await confirmModal({ title: "Replace device vault?", danger: true,
-        body: "The backup contains " + result.vault.items.length + " item(s). It will replace any vault currently stored on this device." }))) return;
+      const hadVault = !!loadEnvelopeRaw();
+      if (!(await confirmModal({ title: "Replace device vault?", danger: true, okLabel: "Replace vault",
+        body: previewText(result.vault, env) + "\n\n" +
+          (hadVault
+            ? "This replaces the vault currently stored on this device. Before replacing, SecureForge downloads an encrypted auto-backup of the current vault and keeps an undo snapshot on this device."
+            : "No vault is currently stored on this device.") }))) return;
+      if (hadVault && envelope) {
+        download("secureforge-auto-backup-before-restore-" + stamp() + ".secureforge.json",
+          JSON.stringify(envelope, null, 2));
+        saveUndoSnapshot("before lock-screen restore");
+      }
+      persistEnvelope(env);
       envelope = env;
-      localStorage.setItem(STORE_KEY, JSON.stringify(envelope));
       session = { vault: result.vault, key: result.key, salt: result.salt, iterations: result.iterations };
       enterApp();
-      toast("Encrypted backup restored.");
+      toast("Encrypted backup restored." + (hadVault ? " Undo is available in Security." : ""));
     } catch (e) { toast(e.message, true); }
   }
 
   // ---------- App shell ----------
   function enterApp() {
+    $("#lockBody").replaceChildren(); // drop lock-screen form from the DOM
     $("#lockView").hidden = true;
     $("#appView").hidden = false;
     lastActivity = Date.now();
@@ -289,6 +397,10 @@
   function lockApp(reason) {
     if (!session) return;
     session = null; sheetState = null;
+    gen.value = "";
+    totpCache.clear();
+    // Best-effort: do not leave a copied secret behind after locking.
+    clearClipboardNow();
     clearClipboardTimer(); clipboardValue = null;
     stopTicker();
     $("#sheetRoot").replaceChildren();
@@ -316,8 +428,16 @@
   ["pointerdown", "keydown", "touchstart"].forEach(ev =>
     document.addEventListener(ev, () => { if (session) markActivity(); }, { passive: true }));
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && session && session.vault.settings.lockOnHide) lockApp("Vault locked because the app was hidden.");
+    if (!session || pickingFile) return;
+    if (document.hidden && session.vault.settings.lockOnHide)
+      lockApp("Vault locked because the app was hidden.");
+    else if (!document.hidden) tick(); // enforce idle auto-lock immediately on return
   });
+  window.addEventListener("pagehide", () => {
+    if (session && !pickingFile && session.vault.settings.lockOnHide)
+      lockApp("Vault locked because the app was hidden.");
+  });
+  window.addEventListener("focus", () => { if (session) tick(); });
   window.addEventListener("beforeunload", e => {
     if (sheetState && sheetState.dirty) { e.preventDefault(); e.returnValue = ""; }
   });
@@ -370,6 +490,20 @@
 
   // ---------- Clipboard ----------
   function clearClipboardTimer() { if (clipboardTimer) { clearTimeout(clipboardTimer); clipboardTimer = null; } }
+  // Clear only the value SecureForge copied: verify by reading when the
+  // platform allows; otherwise clear only while focused, so a value the
+  // user copied later in another app is not erased. Best-effort by design.
+  async function clearClipboardNow() {
+    if (!clipboardValue) return;
+    const mine = clipboardValue;
+    try {
+      const current = await navigator.clipboard.readText();
+      if (current === mine) await navigator.clipboard.writeText("");
+    } catch {
+      if (document.hasFocus()) { try { await navigator.clipboard.writeText(""); } catch {} }
+    }
+    if (clipboardValue === mine) clipboardValue = null;
+  }
   async function copySecret(value, label) {
     if (!value) { toast("Nothing to copy.", true); return; }
     try {
@@ -387,18 +521,7 @@
     const secs = session ? session.vault.settings.clipboardSeconds : 30;
     toast(label + " copied" + (secs > 0 ? ". Clipboard clears in " + secs + " seconds where permitted." : "."));
     if (secs > 0) {
-      clipboardTimer = setTimeout(async () => {
-        clipboardTimer = null;
-        try {
-          const current = await navigator.clipboard.readText();
-          if (current === clipboardValue) await navigator.clipboard.writeText("");
-        } catch {
-          // Reading is often blocked; clear only while focused to avoid
-          // erasing something the user copied in another app afterwards.
-          if (document.hasFocus()) { try { await navigator.clipboard.writeText(""); } catch {} }
-        }
-        clipboardValue = null;
-      }, secs * 1000);
+      clipboardTimer = setTimeout(() => { clipboardTimer = null; clearClipboardNow(); }, secs * 1000);
     }
     markActivity();
   }
@@ -448,7 +571,9 @@
       option("created", "Sort: Recently created", session.vault.settings.sort)
     ]);
     sortSel.addEventListener("change", async () => {
-      session.vault.settings.sort = sortSel.value; await saveVault(); renderGrid();
+      const candidate = cloneVault(); candidate.settings.sort = sortSel.value;
+      try { await saveVault(candidate); } catch { sortSel.value = session.vault.settings.sort; return; }
+      renderGrid();
     });
     const chips = h("div", { class: "chips", role: "group", "aria-label": "Filters" });
     const chip = (label, pressed, fn) => {
@@ -503,7 +628,8 @@
       return;
     }
     const grid = h("div", { class: "grid" });
-    found.forEach((item, i) => {
+    const RENDER_CAP = 200; // keep scrolling smooth with thousands of items
+    found.slice(0, RENDER_CAP).forEach((item, i) => {
       const card = h("button", { class: "card", "aria-label": "Open " + item.title });
       card.style.animationDelay = Math.min(i * 35, 350) + "ms";
       card.appendChild(h("h3", {}, [
@@ -527,20 +653,33 @@
       grid.appendChild(card);
     });
     host.appendChild(grid);
+    if (found.length > RENDER_CAP)
+      host.appendChild(h("p", { class: "muted render-cap", text: "Showing the first " + RENDER_CAP +
+        " of " + found.length + " matching items. Search or filter to narrow the list." }));
     updateTotpDisplays();
   }
   function safeHost(url) { try { return new URL(url).hostname; } catch { return ""; } }
   async function updateTotpDisplays() {
     if (!session) return;
+    const nowSec = Math.floor(Date.now() / 1000);
     for (const el of $$("[data-totp-id]")) {
       const item = session.vault.items.find(i => i.id === el.dataset.totpId);
       if (!item || !item.totpSecret) continue;
+      const period = item.period || 30;
+      const counter = Math.floor(nowSec / period);
+      const secondsLeft = period - (nowSec % period);
+      const bar = document.querySelector('[data-totp-bar="' + item.id + '"]');
+      if (bar) bar.style.width = (secondsLeft / period * 100) + "%";
+      const cached = totpCache.get(item.id);
+      if (cached && cached.counter === counter) {
+        if (el.textContent !== cached.grouped) el.textContent = cached.grouped;
+        continue;
+      }
       try {
         const r = await Core.totpCode(item.totpSecret, item);
         const grouped = r.code.length === 6 ? r.code.slice(0, 3) + " " + r.code.slice(3) : r.code;
+        totpCache.set(item.id, { counter: r.counter, grouped });
         if (el.textContent !== grouped) el.textContent = grouped;
-        const bar = document.querySelector('[data-totp-bar="' + item.id + '"]');
-        if (bar) bar.style.width = (r.secondsLeft / r.period * 100) + "%";
       } catch { el.textContent = "Invalid secret"; }
     }
   }
@@ -638,13 +777,19 @@
       body.appendChild(h("div", { class: "row-actions" }, [
         h("button", { class: "btn primary", text: "Edit", onclick: () => openEditor(item.id) }),
         h("button", { class: "btn", text: item.favorite ? "★ Remove favorite" : "☆ Add to favorites", onclick: async () => {
-          item.favorite = !item.favorite; item.updatedAt = Date.now(); await saveVault(); openDetail(item.id); renderVault();
+          const candidate = cloneVault();
+          const target = candidate.items.find(i => i.id === item.id);
+          target.favorite = !target.favorite; target.updatedAt = Date.now();
+          try { await saveVault(candidate); } catch { return; }
+          openDetail(item.id); renderVault();
         } }),
         h("button", { class: "btn danger", text: "Delete", onclick: async () => {
           if (await confirmModal({ title: "Delete this item?", danger: true, okLabel: "Delete item",
             body: "“" + item.title + "” will be permanently removed from the encrypted vault." })) {
-            session.vault.items = session.vault.items.filter(i => i.id !== item.id);
-            await saveVault(); closeSheet(); renderVault(); toast("Item deleted.");
+            const candidate = cloneVault();
+            candidate.items = candidate.items.filter(i => i.id !== item.id);
+            try { await saveVault(candidate); } catch { return; }
+            closeSheet(); renderVault(); toast("Item deleted.");
           } } }),
         h("button", { class: "btn ghost", text: "← Back to vault", onclick: () => requestCloseSheet() })
       ]));
@@ -807,11 +952,14 @@
       const seen = new Set(session.vault.items.filter(i => !existing || i.id !== existing.id).map(i => i.id));
       const item = Core.normalizeItem(candidate, seen);
       if (!item) return fail("Item is invalid.");
+      if (!existing && session.vault.items.length >= Core.LIMITS.items)
+        return fail("This vault already holds the maximum of " + Core.LIMITS.items.toLocaleString() + " items.");
+      const vaultCandidate = cloneVault();
       if (existing) {
-        const idx = session.vault.items.findIndex(i => i.id === existing.id);
-        session.vault.items[idx] = item;
-      } else session.vault.items.push(item);
-      try { await saveVault(); } catch { return; }
+        const idx = vaultCandidate.items.findIndex(i => i.id === existing.id);
+        vaultCandidate.items[idx] = item;
+      } else vaultCandidate.items.push(item);
+      try { await saveVault(vaultCandidate); } catch { return; }
       closeSheet(); renderVault();
       toast(existing ? "Item updated and re-encrypted." : "Item added to the encrypted vault.");
     });
@@ -842,7 +990,7 @@
       option("passphrase", "Word passphrase", gen.mode)
     ]);
     const pwBox = h("div", {}), phraseBox = h("div", {});
-    const lenRange = h("input", { type: "range", min: "8", max: "64", value: String(gen.length), "aria-label": "Password length" });
+    const lenRange = h("input", { type: "range", min: "8", max: "128", value: String(gen.length), "aria-label": "Password length" });
     const lenLabel = h("span", { text: gen.length + " characters" });
     lenRange.addEventListener("input", () => { gen.length = parseInt(lenRange.value, 10); lenLabel.textContent = gen.length + " characters"; generate(); });
     const toggle = (key, text) => {
@@ -904,17 +1052,26 @@
        [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "60 minutes"]]
         .map(([v, l]) => option(String(v), l, String(s.autoLockMinutes))));
     autoSel.addEventListener("change", async () => {
-      s.autoLockMinutes = parseInt(autoSel.value, 10); markActivity(); await saveVault(); toast("Auto-lock setting saved.");
+      const candidate = cloneVault();
+      candidate.settings.autoLockMinutes = parseInt(autoSel.value, 10); markActivity();
+      try { await saveVault(candidate); } catch { autoSel.value = String(session.vault.settings.autoLockMinutes); return; }
+      toast("Auto-lock setting saved.");
     });
     const clipSel = h("select", { "aria-label": "Clear clipboard after" },
       [[0, "Never"], [10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "60 seconds"], [120, "120 seconds"]]
         .map(([v, l]) => option(String(v), l, String(s.clipboardSeconds))));
     clipSel.addEventListener("change", async () => {
-      s.clipboardSeconds = parseInt(clipSel.value, 10); await saveVault(); toast("Clipboard setting saved.");
+      const candidate = cloneVault();
+      candidate.settings.clipboardSeconds = parseInt(clipSel.value, 10);
+      try { await saveVault(candidate); } catch { clipSel.value = String(session.vault.settings.clipboardSeconds); return; }
+      toast("Clipboard setting saved.");
     });
     const hideCheck = h("input", { type: "checkbox", "aria-label": "Lock when app is hidden" });
     hideCheck.checked = s.lockOnHide;
-    hideCheck.addEventListener("change", async () => { s.lockOnHide = hideCheck.checked; await saveVault(); });
+    hideCheck.addEventListener("change", async () => {
+      const candidate = cloneVault(); candidate.settings.lockOnHide = hideCheck.checked;
+      try { await saveVault(candidate); } catch { hideCheck.checked = session.vault.settings.lockOnHide; }
+    });
 
     // Change master password
     const curPw = h("input", { type: "password", autocomplete: "current-password", "aria-label": "Current master password" });
@@ -926,14 +1083,15 @@
       pwErr.replaceChildren();
       const fail = m => pwErr.appendChild(h("div", { class: "error", role: "alert", text: m }));
       if (newPw.value.length < 12) return fail("New master password must be at least 12 characters.");
+      if (newPw.value.length > 1024) return fail("New master password must be at most 1,024 characters.");
       if (newPw.value !== newPw2.value) return fail("New passwords do not match.");
       changeBtn.disabled = true; changeBtn.textContent = "Verifying and re-encrypting…";
       try {
         await Core.decryptVault(envelope, curPw.value); // verifies current password
         const result = await Core.encryptVault(session.vault, newPw.value, {});
+        persistEnvelope(result.envelope); // commit key/envelope only after write
         session.key = result.key; session.salt = result.salt; session.iterations = result.iterations;
         envelope = result.envelope;
-        localStorage.setItem(STORE_KEY, JSON.stringify(envelope));
         curPw.value = newPw.value = newPw2.value = "";
         toast("Master password changed. Export a fresh encrypted backup; old backups still use the old password.");
       } catch (e) { fail(e.message); }
@@ -946,11 +1104,16 @@
         h("p", { class: "muted", text: "The backup file contains ciphertext only and opens with your master password. Use it to move between Android and Windows and to recover after reinstalling." }),
         h("div", { class: "row-actions" }, [
           h("button", { class: "btn primary", text: "Export encrypted backup", onclick: async () => {
-            await saveVault();
+            try { await saveVault(); } catch { return; }
             download("secureforge-backup-" + stamp() + ".secureforge.json", JSON.stringify(envelope, null, 2));
             toast("Encrypted backup exported. Store it in at least two safe places."); } }),
+          loadUndoSnapshot() ? h("button", { class: "btn", text: "Undo last restore/import",
+            onclick: () => undoLastRestore() }) : null,
           h("button", { class: "btn", text: "Restore encrypted backup", onclick: restoreIntoSession })
         ]),
+        h("p", { class: "muted", text: "Stored encrypted vault size: " +
+          Math.max(1, Math.round((loadEnvelopeRaw() || "").length / 1024)) + " KB. " +
+          "If device storage fills up, SecureForge refuses the change and keeps the previous vault instead of pretending it saved." }),
         h("h3", { text: "Import" }),
         h("p", { class: "muted", text: "Import SecureForge JSON, a common vault-export JSON, or CSV (title, username, password, url, notes, category, totp). Imported data is validated and capped before it enters the vault." }),
         h("div", { class: "row-actions" }, [
@@ -987,6 +1150,7 @@
             if (await confirmModal({ title: "Delete the vault?", danger: true, typed: "DELETE",
               body: "All " + session.vault.items.length + " item(s) stored on this device will be permanently deleted. This cannot be undone." })) {
               try { localStorage.removeItem(STORE_KEY); } catch {}
+              clearUndoSnapshot();
               envelope = null; lockApp("Vault deleted from this device.");
             } } })
         ])
@@ -1013,17 +1177,41 @@
         "Enter the master password that protects this backup.");
       if (!password) return;
       const result = await Core.decryptVault(env, password);
-      const merge = await confirmModal({ title: "Merge or replace?", okLabel: "Merge into current vault",
-        body: "The backup contains " + result.vault.items.length + " item(s). Merge adds them to your current vault. Cancel here, then use Delete vault first if you want a clean replacement." });
-      if (!merge) return;
-      const seen = new Set(session.vault.items.map(i => i.id));
-      let added = 0;
+      const current = Core.summarizeItems(session.vault.items);
+      const choice = await choiceModal({ title: "Restore preview",
+        body: previewText(result.vault, env) + "\n" +
+          "Current vault: " + current.total + " item(s).\n\n" +
+          "Merge adds backup items to the current vault (items already present keep their identity; duplicates get new ids). " +
+          "Replace discards the current vault items and settings and uses the backup, including its master password. " +
+          "Either way, an encrypted auto-backup of the current vault is downloaded first and an undo snapshot is kept in Security.",
+        choices: [
+          { label: "Merge into current vault", value: "merge", kind: "primary" },
+          { label: "Replace current vault", value: "replace", kind: "danger" }
+        ] });
+      if (!choice) return;
+      download("secureforge-auto-backup-before-restore-" + stamp() + ".secureforge.json",
+        JSON.stringify(envelope, null, 2));
+      saveUndoSnapshot("before restore (" + choice + ")");
+      if (choice === "replace") {
+        persistEnvelope(env);
+        envelope = env;
+        session = { vault: result.vault, key: result.key, salt: result.salt, iterations: result.iterations };
+        totpCache.clear(); renderSettings();
+        toast("Vault replaced from encrypted backup. Undo is available above.");
+        return;
+      }
+      const candidate = cloneVault();
+      const seen = new Set(candidate.items.map(i => i.id));
+      let added = 0, skipped = 0;
       for (const item of result.vault.items) {
         const copy = Core.normalizeItem({ ...item, id: seen.has(item.id) ? undefined : item.id }, seen);
-        if (copy && session.vault.items.length < Core.LIMITS.items) { session.vault.items.push(copy); added++; }
+        if (copy && candidate.items.length < Core.LIMITS.items) { candidate.items.push(copy); added++; }
+        else skipped++;
       }
-      await saveVault(); renderSettings();
-      toast("Restored " + added + " item(s) from the encrypted backup.");
+      try { await saveVault(candidate); } catch { return; }
+      renderSettings();
+      toast("Merged " + added + " item(s) from the encrypted backup" +
+        (skipped ? "; " + skipped + " skipped (vault item limit)" : "") + ". Undo is available above.");
     } catch (e) { toast(e.message, true); }
   }
   async function importPlain() {
@@ -1032,16 +1220,28 @@
       if (!file) return;
       const text = await readFileText(file, Core.LIMITS.importBytes);
       const items = Core.parsePlainImport(text);
-      if (!(await confirmModal({ title: "Import " + items.length + " item(s)?", okLabel: "Import items",
-        body: "Imported items are validated, then encrypted into your vault. Review them afterwards; plain import files should be deleted securely." }))) return;
-      const seen = new Set(session.vault.items.map(i => i.id));
-      let added = 0;
+      const sum = Core.summarizeItems(items);
+      const room = Core.LIMITS.items - session.vault.items.length;
+      if (!(await confirmModal({ title: "Import preview", okLabel: "Import items",
+        body: "File: " + file.name + "\nItems found: " + sum.total + " (" + sum.logins +
+          " logins, " + sum.totp + " with two-factor codes, " + sum.notes + " secure notes).\n" +
+          "Current vault: " + session.vault.items.length + " item(s); room for " + room + " more." +
+          (items.length > room ? "\nOnly the first " + room + " item(s) will fit; the rest will be skipped and reported." : "") +
+          "\nImported items are validated, then encrypted into your vault. An encrypted auto-backup is downloaded first and undo is kept in Security. Delete the plain import file securely afterwards." }))) return;
+      download("secureforge-auto-backup-before-import-" + stamp() + ".secureforge.json",
+        JSON.stringify(envelope, null, 2));
+      saveUndoSnapshot("before plain import");
+      const candidate = cloneVault();
+      const seen = new Set(candidate.items.map(i => i.id));
+      let added = 0, skipped = 0;
       for (const item of items) {
         const copy = Core.normalizeItem({ ...item, id: undefined }, seen);
-        if (copy && session.vault.items.length < Core.LIMITS.items) { session.vault.items.push(copy); added++; }
+        if (copy && candidate.items.length < Core.LIMITS.items) { candidate.items.push(copy); added++; }
+        else skipped++;
       }
-      await saveVault(); showView("vault");
-      toast("Imported " + added + " item(s).");
+      try { await saveVault(candidate); } catch { return; }
+      showView("vault");
+      toast("Imported " + added + " item(s)" + (skipped ? "; " + skipped + " skipped (vault item limit)" : "") + ".");
     } catch (e) { toast(e.message, true); }
   }
   async function plainExport(kind) {
@@ -1073,7 +1273,7 @@
         ? "License key ending in " + license.keyLast4 +
           (license.activatedAt ? ", activated " + new Date(license.activatedAt).toLocaleDateString() : "") +
           ". The full key is not stored; only its last group and a fingerprint are kept inside your encrypted vault."
-        : "Free is the complete vault: unlimited logins, two-factor codes, and secure notes, the generator, encrypted backup and restore, import, and plain export. Nothing you already use is locked behind Pro." }),
+        : "Free is the complete vault: up to 5,000 logins, two-factor codes, and secure notes, the generator, encrypted backup and restore, import, and plain export. Nothing you already use is locked behind Pro." }),
       h("div", { class: "warn", text: "Pro is not on sale in this build and no payment is taken inside SecureForge. When A.R.J opens Pro, purchase and sponsor details will appear here and at github.com/ARJ-CODEX/secureforge — nowhere else." })
     ]);
 
@@ -1102,10 +1302,11 @@
         keyErr.appendChild(h("div", { class: "error", role: "alert", text: result.reason }));
         keyInput.focus(); return;
       }
-      session.vault.settings.license = { plan: "pro", status: "active-local",
+      const candidate = cloneVault();
+      candidate.settings.license = { plan: "pro", status: "active-local",
         keyLast4: result.last4, keyFingerprint: result.fingerprint, activatedAt: Date.now() };
+      try { await saveVault(candidate); } catch { return; }
       keyInput.value = "";
-      await saveVault();
       renderPro();
       toast("Pro license activated on this device.");
     });
@@ -1121,8 +1322,10 @@
       removeBtn.addEventListener("click", async () => {
         if (!(await confirmModal({ title: "Remove Pro from this device?",
           body: "This device returns to the Free plan. Your vault and all items stay exactly as they are. You can activate your key again at any time." }))) return;
-        session.vault.settings.license = Core.emptyLicenseState();
-        await saveVault(); renderPro(); toast("Pro removed from this device. Free plan is active.");
+        const candidate = cloneVault();
+        candidate.settings.license = Core.emptyLicenseState();
+        try { await saveVault(candidate); } catch { return; }
+        renderPro(); toast("Pro removed from this device. Free plan is active.");
       });
       licenseChildren.push(h("div", { class: "row-actions" }, [removeBtn]));
     }
@@ -1174,5 +1377,13 @@
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
   }
+  // If a binary icon is absent (for example in a text-only snapshot),
+  // fall back to the SVG mark instead of showing a broken image.
+  document.addEventListener("error", e => {
+    const t = e.target;
+    if (t && t.tagName === "IMG" && !t.dataset.fallback) {
+      t.dataset.fallback = "1"; t.src = "icon.svg";
+    } else if (t && t.tagName === "IMG") t.style.visibility = "hidden";
+  }, true);
   renderLock();
 })();

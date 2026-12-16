@@ -343,7 +343,7 @@ test("ownership: only A.R.J is credited; repository URL is present", () => {
     assert.ok(read(f).includes("github.com/ARJ-CODEX/secureforge"), f + " links the repository");
   assert.match(read("index.html"), /<meta name="author" content="A\.R\.J">/);
   // No third-party product/creator credits in user-facing or research docs.
-  const banned = /Bitwarden|1Password|KeePass|Proton Pass|LastPass|Dashlane|F-Droid/;
+  const banned = /Bitwarden|1Password|KeePass|Proton Pass|LastPass|Dashlane/;
   for (const f of ["README.md", "GUIDE.md", "guide.js", "docs/RESEARCH.md", "app.js", "index.html"])
     assert.doesNotMatch(read(f), banned, f + " must not credit other products");
 });
@@ -447,4 +447,81 @@ test("Pro/Support honesty: placeholders only, no invented payment details", () =
   }
   assert.match(read("index.html"), /data-view="pro"/);
   assert.match(read("index.html"), /id="panel-pro"/);
+});
+
+test("version 2 envelopes authenticate header fields; version 1 still decrypts", async () => {
+  const vault = Core.emptyVault();
+  vault.items.push(Core.normalizeItem({ title: "Note", type: "note", notes: "secret" }));
+  const { envelope } = await Core.encryptVault(vault, "master-passphrase-123", FAST);
+  assert.equal(envelope.version, 2);
+  for (const mutate of [
+    e => { e.createdAt += 1000; },
+    e => { e.kdf.iterations += 1; },
+    e => { e.version = 1; }
+  ]) {
+    const tampered = JSON.parse(JSON.stringify(envelope)); mutate(tampered);
+    await assert.rejects(() => Core.decryptVault(tampered, "master-passphrase-123"));
+  }
+  // Hand-built legacy version 1 envelope (no AAD) remains readable.
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const key = await Core.deriveKey("master-passphrase-123", salt, 100000);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key,
+    new TextEncoder().encode(JSON.stringify(Core.normalizeVault(vault))));
+  const legacy = { format: "secureforge-vault", version: 1,
+    kdf: { name: "PBKDF2", hash: "SHA-256", iterations: 100000, salt: Core.b64(salt) },
+    cipher: { name: "AES-GCM", iv: Core.b64(iv) },
+    ciphertext: Core.b64(new Uint8Array(ct)), createdAt: 1700000000000 };
+  const back = await Core.decryptVault(legacy, "master-passphrase-123");
+  assert.equal(back.vault.items[0].notes, "secret");
+  // Absurd createdAt values are normalized away, not trusted.
+  assert.equal(Core.validateEnvelope({ ...legacy, createdAt: -5 }).createdAt, null);
+  assert.equal(Core.validateEnvelope({ ...legacy, createdAt: 99999999999999 }).createdAt, null);
+});
+
+test("master password Unicode normalization with legacy fallback", async () => {
+  const nfd = "cafe\u0301-passphrase-123"; // e + combining accent
+  const nfc = nfd.normalize("NFC");
+  assert.notEqual(nfd, nfc);
+  const { envelope } = await Core.encryptVault(Core.emptyVault(), nfd, FAST);
+  await Core.decryptVault(envelope, nfc); // same passphrase, other keyboard form
+  await Core.decryptVault(envelope, nfd);
+});
+
+test("strict Base32, otpauth, BOM CSV, otpauth import, CSV formula guard", () => {
+  assert.throws(() => Core.base32Decode("MY======X".replace("X", "A")), /Base32/); // length 3 mod 8 class
+  assert.throws(() => Core.base32Decode("MZ"), /Base32/); // non-zero leftover bits
+  assert.deepEqual([...Core.base32Decode("MY")], [0x66]);
+  assert.throws(() => Core.parseOtpauth("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5"), /algorithm/);
+  assert.throws(() => Core.parseOtpauth("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=5"), /digit/);
+  assert.throws(() => Core.parseOtpauth("otpauth://totp/%E0%A4%A?secret=JBSWY3DPEHPK3PXP"), /label/);
+  const bom = Core.parsePlainImport("\uFEFFtitle,username\nSite,alice\n");
+  assert.equal(bom[0].title, "Site");
+  const common = JSON.stringify({ items: [{ name: "B", login: { username: "u", password: "p",
+    totp: "otpauth://totp/Issuer:u?secret=JBSWY3DPEHPK3PXP&issuer=Issuer&digits=8" } }] });
+  const imported = Core.parsePlainImport(common)[0];
+  assert.equal(imported.totpSecret, "JBSWY3DPEHPK3PXP"); assert.equal(imported.digits, 8);
+  const csv = Core.toCsv([Core.normalizeItem({ title: "=2+2", username: "@evil", password: "p" })]);
+  assert.match(csv, /'=2\+2/); assert.match(csv, /'@evil/);
+});
+
+test("summaries, local date stamp, service worker optional icons, guide rendering", () => {
+  const sum = Core.summarizeItems([
+    Core.normalizeItem({ title: "A", type: "login", totpSecret: "JBSWY3DPEHPK3PXP", favorite: true }),
+    Core.normalizeItem({ title: "B", type: "note", notes: "x" })]);
+  assert.deepEqual(sum, { total: 2, logins: 1, totp: 1, notes: 1, favorites: 1 });
+  assert.equal(Core.localDateStamp(new Date(2026, 0, 5, 23, 59)), "2026-01-05");
+  const sw = read("sw.js");
+  assert.match(sw, /Promise\.allSettled\(OPTIONAL/);
+  assert.doesNotMatch(sw, /addAll\(ASSETS\)/);
+  const guide = read("guide.js");
+  assert.doesNotMatch(guide, /\*\*/, "in-app guide is structured text, not raw markdown");
+  const app = read("app.js");
+  assert.match(app, /persistEnvelope/);
+  assert.match(app, /Undo last restore\/import/);
+  assert.match(app, /Restore preview/);
+  assert.match(read("README.md"), /not distributed through F-Droid/);
+  assert.doesNotMatch(read("README.md") + read("GUIDE.md") + guide, /unlimited logins/);
+  const manifest = JSON.parse(read("manifest.webmanifest"));
+  assert.ok(manifest.icons.some(i => i.src === "icon.svg"), "SVG icon in manifest for text snapshots");
 });

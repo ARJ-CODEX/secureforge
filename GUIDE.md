@@ -52,11 +52,11 @@ Use the **Lock** button whenever you step away. Auto-lock locks the vault after 
 
 **Security → Export encrypted backup** saves a `.secureforge.json` file containing only ciphertext, protected by your master password. This is the recommended way to back up and to move between Android and Windows. Keep backups in at least two safe places.
 
-**Restore encrypted backup** asks for that backup's master password and verifies it by decrypting. Inside an unlocked vault, restore merges items into the current vault. On the lock screen, restore replaces the vault stored on the device (after confirmation) — useful after reinstalling.
+**Restore encrypted backup** asks for that backup's master password and verifies it by decrypting, then shows a **preview** (backup date and item counts). Inside an unlocked vault you choose **Merge** (add to the current vault) or **Replace** (use the backup, including its master password). On the lock screen, restore replaces the vault stored on the device — useful after reinstalling. Before any restore or plain import, SecureForge downloads an encrypted **auto-backup** of the current vault and keeps an **undo snapshot** on the device; use **Security → Undo last restore/import** (or the lock-screen button) to go back. Undo also restores the master password from snapshot time.
 
 ## Import and plain export (handle with care)
 
-**Import** accepts SecureForge JSON, a common vault-export JSON shape, and CSV with `title,username,password,url,notes,category,totp` columns (5 MB and 5,000-item limits). Hostile or malformed rows are validated, capped, and rendered as plain text, never as HTML.
+**Import** accepts SecureForge JSON, a common vault-export JSON shape, and CSV with `title,username,password,url,notes,category,totp` columns (5 MB file limit; a vault holds at most 5,000 items). A preview shows what was found and how much room is left before anything is added. Hostile or malformed rows are validated, capped, and rendered as plain text, never as HTML.
 
 **Plain JSON/CSV export** contains readable passwords and TOTP secrets. SecureForge warns you and requires typing `EXPORT`. Only use it to migrate, store it encrypted, and delete it afterwards.
 
@@ -66,15 +66,18 @@ Use the **Lock** button whenever you step away. Auto-lock locks the vault after 
 
 ## Data safety
 
-- **Encryption:** AES-256-GCM with a fresh random 12-byte IV on every save; tampering is detected and decryption fails.
-- **Key derivation:** PBKDF2-HMAC-SHA256, 600,000 iterations, 32-byte random salt, following OWASP guidance. Hostile backup files with absurd work factors are rejected before derivation.
+- **Encryption:** AES-256-GCM with a fresh random 12-byte IV on every save; tampering is detected and decryption fails. Current backups (version 2) also authenticate the header fields; older version 1 backups still restore.
+- **Key derivation:** PBKDF2-HMAC-SHA256, 600,000 iterations, 32-byte random salt, following OWASP guidance. Hostile backup files with absurd work factors are rejected before derivation. PBKDF2 is not memory-hard like Argon2id (Web Crypto does not provide Argon2id), so use a long master passphrase.
+- There is no stored password verifier; your password is proven only by successful decryption.
 - The vault at rest is ciphertext only. An unlocked device, malware, or a weak master password can still compromise it — keep your device locked and updated.
-- Clipboard clearing is best-effort: some platforms restrict clipboard access, and other apps may read the clipboard while a secret is on it.
+- If device storage is full, SecureForge refuses the change and keeps the previous vault rather than reporting a save that did not happen.
+- Clipboard clearing is best-effort: some platforms restrict clipboard access, and other apps may read the clipboard while a secret is on it. Locking also attempts to clear a copied secret.
+- Lock-on-hide clears the screen when backgrounded, but this build does not set Android screenshot/recent-apps protection, so lock manually before switching apps if an OS recent-apps snapshot concerns you.
 - **Delete vault** in Security permanently removes the vault stored in the app on that device (type `DELETE` to confirm). Exported backups are not affected.
 
 ## Pro, license key, and support
 
-**Free is the complete vault:** unlimited logins, two-factor codes, and secure notes, the generator, encrypted backup and restore, import, and plain export. Nothing already in the app is locked behind Pro.
+**Free is the complete vault:** up to 5,000 logins, two-factor codes, and secure notes, the generator, encrypted backup and restore, import, and plain export. Nothing already in the app is locked behind Pro.
 
 The **Pro** tab shows your current plan and the planned Pro extras (vault health report, priority support, early access builds). **Pro is not on sale in this build and no payment is taken inside SecureForge.**
 
@@ -86,13 +89,13 @@ A.R.J has not published sponsor or crypto payment details for SecureForge yet, s
 
 - **“Wrong master password”** — check caps lock and keyboard layout. There is no recovery if the password is truly forgotten; restore an encrypted backup whose password you know.
 - **TOTP codes rejected** — confirm the device clock is set automatically; TOTP depends on accurate time. Also confirm digits, period, and algorithm match the service (usually 6 digits, 30 seconds, SHA-1).
-- **Import rejected** — files are limited to 5 MB and 5,000 items; CSV needs a title or name column.
+- **Import rejected** — files are limited to 5 MB, a vault holds at most 5,000 items, and CSV needs a title or name column.
 - **Vault empty after reinstall** — the local vault was removed with the app. Restore your encrypted backup from the lock screen.
 - **Damaged vault message** — the stored data failed validation. Restore an encrypted backup, download the damaged data for inspection, or erase and start again.
 
 ## Platform notes
 
-- **Android:** packaged with Capacitor; the vault uses Web Crypto in a secure context (`https://localhost` scheme, no cleartext) and works offline. The Android back gesture closes sheets and returns through sections.
+- **Android:** packaged with Capacitor and distributed as an APK from the repository releases. SecureForge is proprietary A.R.J software, so it is not distributed through F-Droid, which requires a free-software license; the vault uses Web Crypto in a secure context (`https://localhost` scheme, no cleartext) and works offline. The Android back gesture closes sheets and returns through sections.
 - **Windows:** hardened Electron shell — sandboxed renderer, context isolation, no Node access for the page, strict navigation and permission denial, single-instance behavior — packaged as an NSIS installer and a portable executable.
 - The shared app core can also be installed as a PWA where supported, as an offline foundation; the supported products are the Android and Windows apps.
 
