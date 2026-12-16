@@ -1,0 +1,99 @@
+# SecureForge User Guide
+
+SecureForge is an installable encrypted vault for **Android** and **Windows**, published by **A.R.J** under the **FORGE** brand ([github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge)). It stores logins, TOTP two-factor secrets, and secure notes in one encrypted vault on your device. There is no account, no server, and no tracking; the app works fully offline. Your master password is never stored and never leaves the device. The same guide is available inside the app under **Guide**.
+
+## Quick start
+
+1. **Create your vault** with a long master password — several unrelated words are strong and easier to type. Tap **Show** beside a password field to check your typing. There is no password reset.
+2. On the welcome screen choose **Login**, **Two-factor code**, or **Secure note**. Only a title is required to save an item.
+3. Open **Security** (encrypted backup is the first section) and choose **Export encrypted backup**. Keep that file in at least two safe places.
+
+## Installing
+
+### Android
+Install the SecureForge APK from [github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge/releases), then open **SecureForge** from your home screen. If Android asks, allow installation from the source you downloaded the APK from. Keep the app updated.
+
+### Windows
+Run the **NSIS installer** (`SecureForge-Setup-<version>-x64.exe`) for a normal installed app with Start-menu and desktop shortcuts, choosing the installation folder if you wish. Or run the **portable** executable (`SecureForge-Portable-<version>-x64.exe`) with no installation. Unsigned builds may show a Windows SmartScreen prompt; only continue if you obtained the file from A.R.J and trust the source.
+
+Your vault is stored locally inside the installed app on each device. Moving to a new device means exporting an encrypted backup on the old device and restoring it on the new one.
+
+## Creating your vault
+
+On first launch, choose a long master password (at least 12 characters; a passphrase of several words is a good choice), type it again, and acknowledge that there is no recovery. **Show** buttons let you check your typing, and the form tells you as soon as the two entries match. SecureForge derives a 256-bit AES-GCM key from it with PBKDF2-HMAC-SHA256 at 600,000 iterations and a random 32-byte salt.
+
+**There is no password reset.** If you forget the master password, the vault cannot be recovered — by design. Store an encrypted backup and keep the master password somewhere safe.
+
+## Adding items
+
+On an empty vault, pick **Login**, **Two-factor code**, or **Secure note** directly on the welcome screen. Afterwards use **+ Add item** and choose a type. Only a title is required (a secure note also needs its text; a two-factor item also needs its secret key).
+
+- **Login** — title, username, password, website, category, notes. The **Generate** button inside the editor creates a strong unique password. Two-factor fields are hidden until you tap **+ Add a two-factor code for this login (optional)**.
+- **Two-factor code (TOTP)** — title and the secret key from the service, or paste its setup link (`otpauth://totp/…`) and press **Fill from link**. Codes refresh every period (30 seconds by default) with a countdown bar. Digits (6–8), period, and algorithm (SHA-1/256/512) live under **Advanced code settings** for the rare service that differs.
+- **Secure note** — free-form encrypted text for recovery codes, keys, and private notes.
+
+Mark important items as **favorites** and assign **categories** to find them quickly. Leaving the editor with unsaved changes asks before discarding them.
+
+## Finding and using items
+
+Search matches titles, usernames, websites, categories, and issuers. Filter chips narrow by type, category, or favorites; sorting can be by title, recently updated, or recently created. Open an item to reveal its password, copy fields, open its website, or read the live TOTP code. Copied secrets are cleared from the clipboard after the timeout set in **Security**, where the platform allows it.
+
+Navigation: every sheet has a **Close** button and a **Back** action; **Escape** and the browser/Android back gesture close sheets and return through sections.
+
+## Password generator
+
+The **Generator** creates random passwords (8–128 characters, with character-class and ambiguous-character options) or word passphrases, using cryptographically secure randomness with no modulo bias. The strength meter estimates entropy in bits; aim for at least 80 bits for important accounts and far more for the master password. **Use in new login** starts an item with the generated password filled in.
+
+## Locking and auto-lock
+
+Use the **Lock** button whenever you step away. Auto-lock locks the vault after the idle time chosen in **Security** (1–60 minutes, or never — not recommended), and optionally as soon as the app is hidden or backgrounded. A countdown badge shows the remaining time. Locking discards the encryption key and decrypted items from memory and clears the screen.
+
+## Backup and restore (encrypted)
+
+**Security → Export encrypted backup** saves a `.secureforge.json` file containing only ciphertext, protected by your master password. This is the recommended way to back up and to move between Android and Windows. Keep backups in at least two safe places.
+
+**Restore encrypted backup** asks for that backup's master password and verifies it by decrypting. Inside an unlocked vault, restore merges items into the current vault. On the lock screen, restore replaces the vault stored on the device (after confirmation) — useful after reinstalling.
+
+## Import and plain export (handle with care)
+
+**Import** accepts SecureForge JSON, a common vault-export JSON shape, and CSV with `title,username,password,url,notes,category,totp` columns (5 MB and 5,000-item limits). Hostile or malformed rows are validated, capped, and rendered as plain text, never as HTML.
+
+**Plain JSON/CSV export** contains readable passwords and TOTP secrets. SecureForge warns you and requires typing `EXPORT`. Only use it to migrate, store it encrypted, and delete it afterwards.
+
+## Changing the master password
+
+**Security → Change master password** verifies your current password, then re-encrypts the whole vault under the new password with a fresh salt. Old encrypted backups still open with the old password, so export a fresh backup afterwards and retire the old ones.
+
+## Data safety
+
+- **Encryption:** AES-256-GCM with a fresh random 12-byte IV on every save; tampering is detected and decryption fails.
+- **Key derivation:** PBKDF2-HMAC-SHA256, 600,000 iterations, 32-byte random salt, following OWASP guidance. Hostile backup files with absurd work factors are rejected before derivation.
+- The vault at rest is ciphertext only. An unlocked device, malware, or a weak master password can still compromise it — keep your device locked and updated.
+- Clipboard clearing is best-effort: some platforms restrict clipboard access, and other apps may read the clipboard while a secret is on it.
+- **Delete vault** in Security permanently removes the vault stored in the app on that device (type `DELETE` to confirm). Exported backups are not affected.
+
+## Pro, license key, and support
+
+**Free is the complete vault:** unlimited logins, two-factor codes, and secure notes, the generator, encrypted backup and restore, import, and plain export. Nothing already in the app is locked behind Pro.
+
+The **Pro** tab shows your current plan and the planned Pro extras (vault health report, priority support, early access builds). **Pro is not on sale in this build and no payment is taken inside SecureForge.**
+
+If A.R.J has issued you a license key (`SFPRO-XXXX-XXXX-XXXX-XXXX`), enter it under **Pro → License key**. SecureForge works offline, so the key is checked on your device for format and checksum only; the app cannot verify a purchase and contacts no server. Only the key's last group and a fingerprint are kept, inside your encrypted vault. **Remove Pro from this device** returns to Free without touching your items.
+
+A.R.J has not published sponsor or crypto payment details for SecureForge yet, so those buttons are disabled placeholders. Do not send money or crypto to any address or link claiming to be SecureForge; real details will only ever appear in the app and at [github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge). For help, use the [issues page](https://github.com/ARJ-CODEX/secureforge/issues) and never post passwords or secrets there.
+
+## Troubleshooting
+
+- **“Wrong master password”** — check caps lock and keyboard layout. There is no recovery if the password is truly forgotten; restore an encrypted backup whose password you know.
+- **TOTP codes rejected** — confirm the device clock is set automatically; TOTP depends on accurate time. Also confirm digits, period, and algorithm match the service (usually 6 digits, 30 seconds, SHA-1).
+- **Import rejected** — files are limited to 5 MB and 5,000 items; CSV needs a title or name column.
+- **Vault empty after reinstall** — the local vault was removed with the app. Restore your encrypted backup from the lock screen.
+- **Damaged vault message** — the stored data failed validation. Restore an encrypted backup, download the damaged data for inspection, or erase and start again.
+
+## Platform notes
+
+- **Android:** packaged with Capacitor; the vault uses Web Crypto in a secure context (`https://localhost` scheme, no cleartext) and works offline. The Android back gesture closes sheets and returns through sections.
+- **Windows:** hardened Electron shell — sandboxed renderer, context isolation, no Node access for the page, strict navigation and permission denial, single-instance behavior — packaged as an NSIS installer and a portable executable.
+- The shared app core can also be installed as a PWA where supported, as an offline foundation; the supported products are the Android and Windows apps.
+
+SecureForge is proprietary software by A.R.J — [github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge). See the `LICENSE` file included with the app.

@@ -1,0 +1,8 @@
+{
+  "appId": "com.arj.secureforge",
+  "appName": "SecureForge",
+  "webDir": "www",
+  "backgroundColor": "#0b0b0f",
+  "android": { "allowMixedContent": false },
+  "server": { "androidScheme": "https", "cleartext": false }
+}

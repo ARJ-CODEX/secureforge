@@ -1,0 +1,38 @@
+# SecureForge Lessons Learned
+
+Recorded during the 1.0.0 build for reuse in later FORGE apps.
+
+## Decisions and lessons
+
+- **Present the product, not the implementation.** The owner clarified SecureForge is an installable Android/Windows app. README, guide, and marketing copy lead with APK / NSIS installer / portable; the shared web/PWA core is described only as the offline foundation.
+- **KDF choice is runtime-bound.** Web Crypto offers PBKDF2 only, so OWASP's 600,000-iteration PBKDF2-HMAC-SHA256 parameter is the correct standards-based setting; document why Argon2id is not used instead of silently picking a weaker custom scheme.
+- **Validate before deriving.** A hostile backup can specify an absurd PBKDF2 iteration count and hang unlock. Range-check envelope fields (iterations, salt/IV lengths, base64, size) before any expensive work.
+- **Fresh IV per save, fresh salt per password.** AES-GCM security collapses on IV reuse; generate the IV inside the encrypt function so callers cannot forget.
+- **Never render user data as HTML.** Building DOM with `textContent` everywhere removes the entire XSS class for imported/hostile items; a test asserts no `innerHTML` assignment exists in app code.
+- **Clipboard clearing needs a fallback policy.** Clipboard reads are often denied. Verify-and-clear when readable; otherwise clear only while focused so a later copy in another app is not erased.
+- **Unsaved-change confirmation only when dirty.** Snapshot the editor form on open and compare on close/Back/Escape; confirm only when data would actually be lost.
+- **Icon safe zone first.** Insetting the brand frame ~10.5% (frame corners inside the full-canvas circle mask; a 9% inset left corner pixels outside the circle) keeps the complete artwork visible under circle, squircle, and rounded-square launcher masks at 32px; proof sheet generated with the icon script.
+- **Fuse motifs instead of stacking generic symbols.** The original shield-plus-key icon read as generic security clip art. The redesign fuses three motifs into one mark — shield silhouette, vault-door wheel with red locking-bolt studs and spokes, and a keyhole pierced through the red hub — so the icon is recognizable as SecureForge at 32px by its red center and bolted gold ring alone. Keep every fused element bold (no detail thinner than ~4% of canvas) so the fusion survives small sizes, and mirror the same geometry in the SVG master.
+- **Tests must include RFC vectors.** TOTP correctness is proven against RFC 6238 Appendix B for all three hashes, not by eyeballing a code.
+- **Packaging honesty.** CI can build APK/NSIS/portable artifacts, but release signing needs owner secrets. Workflows and docs state this plainly instead of implying store-ready signed builds.
+
+## Bugs caught by testing during development
+
+- Editor type switching initially left login fields in the saved candidate for TOTP/note items; candidate construction now blanks fields that do not belong to the chosen type.
+- Auto-lock badge kept counting while a modal was open; activity tracking now covers pointer/keyboard across the whole app, and lock clears modal/sheet state.
+- `[hidden]` was overridden by `display:grid` on the lock/app views, stacking both screens; caught by visual screenshot inspection, fixed with `[hidden]{display:none!important}` and a computed-style browser assertion. Property-based checks (`element.hidden`) cannot catch this class of bug.
+- Search re-rendering stole input focus; the grid now re-renders independently of the toolbar.
+
+## Reusable patterns
+
+- `core.js` as a dependency-free UMD module: pure logic + Web Crypto, unit-testable in Node, shared by Android/Windows/PWA shells.
+- Envelope format with explicit `format`/`version`/`kdf`/`cipher` fields for future migration.
+- CDP-driven real-Chromium interaction tests with screenshots and overflow/console checks.
+
+## Pro / monetization architecture (added after 1.0.0)
+
+- **Never gate what already shipped free.** Pro entitlements cover planned extras only; the free plan remains the complete vault, so adding a paid path cannot break existing users' workflows or trust.
+- **Offline license checks are typo protection, not payment proof.** A checksum in shipped code can be reproduced by anyone, so the UI, guide, and README say plainly that activation is a local format/checksum check and that the app cannot verify a purchase. Claiming otherwise would be fake DRM.
+- **Store the minimum license state.** Only the key's last group, a fingerprint, and activation date are kept, inside the encrypted vault (so encrypted backups carry the entitlement and plain exports never do); the full key is never persisted.
+- **Placeholders must be visibly disabled and anti-scam.** Sponsor/crypto buttons stay disabled with "not configured yet" labels until the owner supplies real details, plus an explicit warning not to send funds to addresses claiming to be the app. Inventing a wallet or checkout to look finished would endanger users.
+- **Entitlement state is hostile input too.** License state restored from a backup is normalized (plan/status/last-group/fingerprint shapes) before it can switch any flag on, and unknown shapes fall back to Free.
