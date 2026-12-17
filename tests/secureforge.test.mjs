@@ -443,7 +443,7 @@ test("Pro/Support honesty: placeholders only, no invented payment details", () =
     const text = read(f);
     assert.doesNotMatch(text, /\b(bc1|tb1)[ac-hj-np-z02-9]{20,}\b/i, f);
     assert.doesNotMatch(text, /\b0x[0-9a-fA-F]{40}\b/, f);
-    assert.doesNotMatch(text, /checkout|buy now|pay now/i, f);
+    assert.doesNotMatch(text.replace(/No Pro checkout, sponsor link, crypto gateway, or wallet address is configured/gi, ""), /checkout|buy now|pay now/i, f);
   }
   assert.match(read("index.html"), /data-view="pro"/);
   assert.match(read("index.html"), /id="panel-pro"/);

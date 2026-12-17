@@ -202,7 +202,7 @@
   async function undoLastRestore() {
     const snap = loadUndoSnapshot();
     if (!snap) { toast("There is no undo snapshot on this device.", true); return; }
-    const when = snap.savedAt ? new Date(snap.savedAt).toLocaleString() : "an earlier time";
+    const when = snap.savedAt ? new Date(snap.savedAt).toLocaleString("en-US") : "an earlier time";
     if (!(await confirmModal({ title: "Undo and restore previous vault?", danger: true,
       okLabel: "Restore previous vault",
       body: "This replaces the current device vault with the encrypted snapshot saved " + when +
@@ -217,7 +217,7 @@
   function previewText(vault, env) {
     const sum = Core.summarizeItems(vault.items);
     const created = env && env.createdAt
-      ? new Date(env.createdAt).toLocaleString() +
+      ? new Date(env.createdAt).toLocaleString("en-US") +
         (env.version >= 2 ? " (authenticated)" : " (date not authenticated in this older backup)")
       : "unknown";
     return "Backup created: " + created + "\n" +
@@ -804,7 +804,7 @@
         body.appendChild(h("div", { class: "row-actions" }, [
           h("button", { class: "btn small", text: "Copy notes", onclick: () => copySecret(item.notes, "Notes") })]));
       }
-      body.appendChild(detailRow("Updated", new Date(item.updatedAt).toLocaleString()));
+      body.appendChild(detailRow("Updated", new Date(item.updatedAt).toLocaleString("en-US")));
       body.appendChild(h("div", { class: "row-actions" }, [
         h("button", { class: "btn primary", text: "Edit", onclick: () => openEditor(item.id) }),
         h("button", { class: "btn", text: item.favorite ? "★ Remove favorite" : "☆ Add to favorites", onclick: async () => {
@@ -984,7 +984,7 @@
       const item = Core.normalizeItem(candidate, seen);
       if (!item) return fail("Item is invalid.");
       if (!existing && session.vault.items.length >= Core.LIMITS.items)
-        return fail("This vault already holds the maximum of " + Core.LIMITS.items.toLocaleString() + " items.");
+        return fail("This vault already holds the maximum of " + Core.LIMITS.items.toLocaleString("en-US") + " items.");
       const vaultCandidate = cloneVault();
       if (existing) {
         const idx = vaultCandidate.items.findIndex(i => i.id === existing.id);
@@ -1191,7 +1191,7 @@
       ]),
       h("div", { class: "box" }, [
         h("h3", { text: "About SecureForge" }),
-        h("p", { class: "muted", text: "SecureForge 1.0.0 · FORGE · by A.R.J. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
+        h("p", { class: "muted", text: "SecureForge 1.0.2 · FORGE · by A.R.J. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
         h("p", { class: "muted", text: "AES-256-GCM · PBKDF2-HMAC-SHA256 with 600,000 iterations · fresh random salt and IV · TOTP per RFC 6238." }),
         h("p", { class: "muted", text: "Proprietary A.R.J License. See GUIDE.md / the in-app Guide for complete instructions." }),
         h("p", { class: "muted" }, ["Project: ",
@@ -1303,7 +1303,7 @@
       h("h3", { text: ent.isPro ? "Your plan: Pro (activated on this device)" : "Your plan: Free" }),
       h("p", { class: "muted", text: ent.isPro
         ? "License key ending in " + license.keyLast4 +
-          (license.activatedAt ? ", activated " + new Date(license.activatedAt).toLocaleDateString() : "") +
+          (license.activatedAt ? ", activated " + new Date(license.activatedAt).toLocaleDateString("en-US") : "") +
           ". The full key is not stored; only its last group and a fingerprint are kept inside your encrypted vault."
         : "Free is the complete vault: up to 5,000 logins, two-factor codes, and secure notes, the generator, encrypted backup and restore, import, and plain export. Nothing you already use is locked behind Pro." }),
       h("div", { class: "warn", text: "Pro is not on sale in this build and no payment is taken inside SecureForge. When A.R.J opens Pro, purchase and sponsor details will appear here and at github.com/ARJ-CODEX/secureforge — nowhere else." })
@@ -1418,4 +1418,115 @@
     } else if (t && t.tagName === "IMG") t.style.visibility = "hidden";
   }, true);
   renderLock();
+
+/* ---- Back law (2026-12-17) by A.R.J ----
+   Internal Back is immediate unless unsaved data or a running operation
+   would be lost. Back on the root screen (Android) and closing the desktop
+   window ask Stay/Exit first. The Android shell calls __arjBack(); the
+   desktop shell calls __arjRequestExit() and closes only if it resolves
+   true. */
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  var NAME = "SecureForge", RED_DOMINANT = false;
+  var open = false, settle = null, backdropEl = null, lastFocus = null;
+
+  function warning() { try { return (sheetState && sheetState.dirty ? "This item has unsaved changes that will be lost if you exit." : null) || null; } catch (e) { return null; } }
+  function flush() { try {  } catch (e) { /* best effort before exit */ } }
+  function closeDialog(result) {
+    if (!open) return;
+    open = false;
+    if (backdropEl) { backdropEl.remove(); backdropEl = null; }
+    if (lastFocus && lastFocus.focus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
+    var s = settle; settle = null;
+    if (s) s(result);
+  }
+  function exitNow() {
+    flush();
+    closeDialog(true);
+    try {
+      if (window.ArjNative && window.ArjNative.exitApp) { window.ArjNative.exitApp(); return; }
+      var cap = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if (cap && cap.exitApp) { cap.exitApp(); return; }
+    } catch (e) { /* desktop shell closes via the resolved promise */ }
+  }
+  function showDialog(title, body, stayLabel, exitLabel, onExit) {
+    if (open) return Promise.resolve(false);
+    open = true;
+    lastFocus = document.activeElement;
+    return new Promise(function (resolve) {
+      settle = resolve;
+      var gold = "#f5c542", red = "#e8102e";
+      backdropEl = document.createElement("div");
+      backdropEl.setAttribute("role", "alertdialog");
+      backdropEl.setAttribute("aria-modal", "true");
+      backdropEl.setAttribute("aria-label", title);
+      backdropEl.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;" +
+        "align-items:center;justify-content:center;padding:20px;box-sizing:border-box;" +
+        "background:rgba(0,0,0,.66);backdrop-filter:blur(3px)";
+      var panel = document.createElement("div");
+      panel.style.cssText = "max-width:420px;width:100%;box-sizing:border-box;border-radius:18px;" +
+        "padding:24px;color:#fff;font:inherit;border:1px solid " + gold + ";" +
+        "box-shadow:0 24px 60px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.25);" +
+        "background:" + (RED_DOMINANT
+          ? "linear-gradient(150deg,#5c0a12 0%,#a30d20 34%,#160507 72%,#0b0b0f 100%)"
+          : "linear-gradient(150deg,#26262e 0%,#0b0b0f 55%,#1a0508 100%)");
+      var h = document.createElement("h2");
+      h.textContent = title;
+      h.style.cssText = "margin:0 0 10px;font-size:1.35rem;line-height:1.25;color:" + gold;
+      var p = document.createElement("p");
+      p.textContent = body;
+      p.style.cssText = "margin:0 0 20px;line-height:1.55;font-size:1rem";
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end";
+      function button(label, primary) {
+        var b = document.createElement("button");
+        b.type = "button"; b.textContent = label;
+        b.style.cssText = "min-height:48px;padding:12px 26px;border-radius:999px;cursor:pointer;" +
+          "font:inherit;font-weight:700;font-size:1rem;" +
+          (primary
+            ? "border:1px solid " + gold + ";color:#fff;background:linear-gradient(180deg,#ff3350," + red + " 55%,#8f0a1d);box-shadow:0 8px 22px rgba(232,16,46,.45),inset 0 1px 0 rgba(255,255,255,.5)"
+            : "border:1px solid " + gold + ";color:" + gold + ";background:linear-gradient(180deg,#2c2c34,#0b0b0f);box-shadow:inset 0 1px 0 rgba(255,255,255,.25)");
+        return b;
+      }
+      var stay = button(stayLabel, false), exit = button(exitLabel, true);
+      stay.addEventListener("click", function () { closeDialog(false); });
+      exit.addEventListener("click", function () { onExit(); });
+      backdropEl.addEventListener("mousedown", function (e) { if (e.target === backdropEl) closeDialog(false); });
+      backdropEl.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDialog(false); }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          (document.activeElement === stay ? exit : stay).focus();
+        }
+      });
+      row.appendChild(stay); row.appendChild(exit);
+      panel.appendChild(h); panel.appendChild(p); panel.appendChild(row);
+      backdropEl.appendChild(panel);
+      document.body.appendChild(backdropEl);
+      stay.focus();
+    });
+  }
+  function showExit() {
+    var w = warning();
+    return showDialog("Exit " + NAME + "?",
+      w ? w + " Exit anyway, or stay?" : "You are on the main screen. Exit " + NAME + ", or stay?",
+      "Stay", "Exit", exitNow);
+  }
+  function showDiscard(onDiscard) {
+    return showDialog("Discard unsaved changes?",
+      "These settings have not been saved. Discard them, or keep editing?",
+      "Keep editing", "Discard changes", function () { closeDialog(true); onDiscard(); });
+  }
+  window.__arjRequestExit = function () { return showExit(); };
+  window.__arjBack = function () {
+    if (open) { closeDialog(false); return true; }
+    if (document.querySelector(".arj-guide-backdrop")) { try { history.back(); } catch (e) {} return true; }
+    if (modalResolve) { closeModal(false); return true; }
+    if (sheetState) { requestCloseSheet(); return true; }
+    if (session && view !== "vault") { showView("vault"); return true; }
+    showExit();
+    return true;
+  };
+})();
+
 })();

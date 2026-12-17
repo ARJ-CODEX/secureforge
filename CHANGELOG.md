@@ -1,10 +1,18 @@
 # Changelog
 
+Official downloads: https://github.com/ARJ-CODEX/secureforge/releases
+
 All notable changes to SecureForge are recorded here. SecureForge is published by A.R.J under the FORGE brand.
+
+## [1.0.2] - 2026-12-17
+
+- Back law: Back on the main screen and closing the desktop window now ask Stay or Exit first, with a clear warning when unsaved work or a running operation would be lost. Internal Back stays immediate unless a form has unsaved changes.
 
 ## Unreleased
 
-- Added a prominent Download section near the top of the README and guide with the current development version, honest platform availability, official GitHub Releases link, install steps, checksum guidance, signing status, and changelog link.
+## 1.0.1 — 2026-12-16
+
+- Added a prominent Download section near the top of the README and guide with version 1.0.1, honest platform availability, official GitHub Releases link, install steps, checksum guidance, signing status, and changelog link.
 
 
 - Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
