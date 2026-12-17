@@ -284,12 +284,12 @@ test("icons are PNGs of the declared size with transparent corners", () => {
   for (let i = 0; i < px.length; i += 4)
     assert.ok(!(px[i + 3] > 200 && px[i] > 235 && px[i + 1] > 235 && px[i + 2] > 235),
       "icon must contain no white or off-white pixels");
-  // Framing law: the complete framed icon (maskable included, identical
-  // bytes) lies inside a full-canvas circle mask -- the strictest of the
-  // circle/squircle/rounded-square launcher masks -- so no launcher crops
-  // it, and the canvas edges are strictly transparent.
-  assert.ok(buf.equals(fs.readFileSync(path.join(root, "icon-maskable-512.png"))),
-    "maskable icon must be the same complete framed mark, transparent outside the frame");
+  // Framing law: the any-purpose framed icon lies inside a full-canvas
+  // circle mask so no launcher crops it, edges transparent. The maskable
+  // icon is a separate opaque full-bleed render (artwork inside the
+  // 66/108 safe circle); pixel opacity is asserted in permanent-tests.
+  assert.ok(!buf.equals(fs.readFileSync(path.join(root, "icon-maskable-512.png"))),
+    "maskable icon must be the opaque full-bleed render, not the transparent any-purpose icon");
   let cropped = 0;
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
     const dx = x + 0.5 - W / 2, dy = y + 0.5 - W / 2;

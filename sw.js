@@ -2,7 +2,7 @@
    Required shell assets must cache; optional binary icons are cached
    best-effort so a missing PNG/ICO (for example in a text-only snapshot)
    never breaks installation or offline use. */
-const CACHE = "secureforge-v7";
+const CACHE = "secureforge-v8";
 const REQUIRED = ["./", "index.html", "style.css", "core.js", "guide.js", "app.js",
   "manifest.webmanifest", "icon.svg"];
 const OPTIONAL = ["icon-192.png", "icon-512.png", "icon-maskable-512.png",
