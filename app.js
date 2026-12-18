@@ -1191,7 +1191,7 @@
       ]),
       h("div", { class: "box" }, [
         h("h3", { text: "About SecureForge" }),
-        h("p", { class: "muted", text: "SecureForge 1.0.2 · FORGE · by A.R.J. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
+        h("p", { class: "muted", text: "SecureForge 1.0.3 · FORGE · by A.R.J. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
         h("p", { class: "muted", text: "AES-256-GCM · PBKDF2-HMAC-SHA256 with 600,000 iterations · fresh random salt and IV · TOTP per RFC 6238." }),
         h("p", { class: "muted", text: "Proprietary A.R.J License. See GUIDE.md / the in-app Guide for complete instructions." }),
         h("p", { class: "muted" }, ["Project: ",
