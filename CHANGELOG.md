@@ -4,6 +4,10 @@ Official downloads: https://github.com/ARJ-CODEX/secureforge/releases
 
 All notable changes to SecureForge are recorded here. SecureForge is published by A.R.J under the FORGE brand.
 
+## [1.0.3] - 2026-12-18
+
+- Scroll and layout fixes: long unbreakable tokens in the in-app guide now wrap (`overflow-wrap:anywhere`) instead of widening the layout beyond the phone screen, and the bottom navigation rail now shares its width with the Lock button (5:1 flex) instead of squeezing Lock to a few pixels. Service worker cache bumped to `secureforge-v9`.
+
 ## [1.0.2] - 2026-12-17
 
 - Back law: Back on the main screen and closing the desktop window now ask Stay or Exit first, with a clear warning when unsaved work or a running operation would be lost. Internal Back stays immediate unless a form has unsaved changes.
