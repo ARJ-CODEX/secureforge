@@ -1,6 +1,6 @@
 {
   "name": "secureforge",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "SecureForge by A.R.J — installable encrypted password, TOTP, and secure-notes vault for Android and Windows.",
   "author": "A.R.J",
   "homepage": "https://github.com/ARJ-CODEX/secureforge",
