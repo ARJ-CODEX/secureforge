@@ -191,7 +191,7 @@ input[type=range]{accent-color:var(--gold);padding:0;border:none;background:tran
 .switch-row input[type=checkbox]:checked{background:rgba(212,175,55,.45)}
 .switch-row input[type=checkbox]:checked::after{transform:translateX(24px)}
 .guide h3{color:var(--gold-l);margin:1.4rem 0 .4rem}
-.guide p,.guide li{color:#ddd2ae}
+.guide p,.guide li{color:#ddd2ae;overflow-wrap:anywhere}
 .guide ul{padding-left:1.3rem}
 .guide code{background:#0d0d14;border:1px solid var(--line);border-radius:6px;padding:.05rem .4rem;color:var(--gold-l)}
 #toastRoot{position:fixed;left:50%;bottom:calc(1.1rem + env(safe-area-inset-bottom));transform:translateX(-50%);
@@ -272,7 +272,9 @@ a.btn{text-decoration:none}
 .lock-card h1,.topbar h2,.box h3,.card h3{overflow-wrap:anywhere}
 @media(max-width:760px){
   .rail{overflow:visible}
-  .rail-btns{flex:1 1 auto;min-width:0}
+  /* 5 destinations + Lock share the bar 5:1; flex-basis auto let the
+     button group claim the full width and squeezed Lock to ~4px. */
+  .rail-btns{flex:5 1 0;min-width:0}
   .rail-btn{flex:1 1 0;min-width:0;padding:.55rem .05rem}
   .lock-btn{flex:1 1 0;width:auto;position:static}
   .main{padding-left:.85rem;padding-right:.85rem}
