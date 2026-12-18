@@ -574,4 +574,6 @@ test("undo failure, auto-lock activity, multi-tab lock, rail layout guards", () 
   assert.match(css, /\.rail-btn\{flex:1 1 0;min-width:0/, "mobile rail buttons shrink instead of pushing Lock offscreen");
   assert.match(css, /overflow-wrap:anywhere/, "rail labels wrap inside their button");
   assert.match(css, /minmax\(min\(272px,100%\),1fr\)/, "grid cannot force a wider layout");
+  assert.match(css, /\.rail-btns\{flex:5 1 0;min-width:0\}/, "rail group shares width 5:1 with Lock instead of squeezing it");
+  assert.match(css, /\.guide p,\.guide li\{color:#ddd2ae;overflow-wrap:anywhere\}/, "long guide tokens cannot widen the layout viewport");
 });
