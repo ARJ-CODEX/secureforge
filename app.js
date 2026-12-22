@@ -15,11 +15,13 @@
   let lastActivity = Date.now();
   let tickTimer = null, clipboardTimer = null, clipboardValue = null;
   let sheetState = null;      // { kind, itemId, dirty, snapshot }
+  let deadSheetEntry = false; // current history entry is a UI-closed sheet's
   let modalResolve = null;
   let pickingFile = false;    // suppress lock-on-hide while the OS file picker is open
+  let sharingFile = false;    // suppress lock-on-hide while the Android share sheet is open
   const totpCache = new Map(); // itemId -> { counter, code } avoids re-signing every second
   const gen = { mode: "password", length: 20, lower: true, upper: true, digits: true,
-    symbols: true, ambiguous: false, words: 5, separator: "-", capitalize: true, number: true, value: "" };
+    symbols: true, ambiguous: false, words: 12, separator: "-", capitalize: true, number: true, value: "" };
 
   function h(tag, attrs, children) {
     const el = document.createElement(tag);
@@ -43,12 +45,136 @@
     root.appendChild(t);
     setTimeout(() => { t.style.opacity = "0"; setTimeout(() => t.remove(), 300); }, 3600);
   }
-  function download(name, text, type) {
+  function isNative() {
+    return !!(window.Capacitor && window.Capacitor.isNativePlatform &&
+      window.Capacitor.isNativePlatform());
+  }
+  // Opening a website: the Android WebView has no window.open target, so
+  // _blank is a dead button there. Native goes through the Capacitor
+  // Browser plugin (system browser / Custom Tab); desktop uses its
+  // external-open bridge; only a real browser uses window.open.
+  async function openWebsite(url) {
+    try {
+      if (window.SecureForgeDesktop && window.SecureForgeDesktop.openExternal) {
+        const opened = await window.SecureForgeDesktop.openExternal(url);
+        if (opened === false) throw new Error("desktop refused the address");
+        return;
+      }
+      const plugins = window.Capacitor && window.Capacitor.Plugins;
+      if (isNative() && plugins && plugins.Browser && plugins.Browser.open) {
+        await plugins.Browser.open({ url }); return;
+      }
+      if (isNative()) throw new Error("no browser plugin");
+      // With noopener, window.open returns null even on success (that
+      // is the spec, so the new page gets no opener reference), which
+      // means a popup-blocked open cannot be detected this way. Do not
+      // fake detection with a dead null/false check, and do not drop
+      // noopener to regain it: a hostile item website must never get
+      // a window.opener handle on the vault tab.
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch {
+      toast("Could not open the website. Copy the address and open it in your browser.", true);
+    }
+  }
+  // Static external links (lock screen, About, issues, guide, sponsor)
+  // are plain target=_blank anchors, which are dead in the Android
+  // WebView just like window.open was. Route a plain left click through
+  // openWebsite (Capacitor Browser on Android, desktop bridge on
+  // Windows, window.open in a browser) and allow https only; the href
+  // stays for copy/right-click, and modified clicks keep the browser's
+  // own new-tab behavior where there is a browser.
+  function externalClick(url) {
+    return e => {
+      if (e.defaultPrevented || e.button !== 0 ||
+          e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (/^https:\/\//i.test(url)) openWebsite(url);
+      else toast("Could not open the website. Copy the address and open it in your browser.", true);
+    };
+  }
+  function externalLink(url, text, className) {
+    return h("a", { class: className || "", href: url, target: "_blank",
+      rel: "noopener noreferrer", text, onclick: externalClick(url) });
+  }
+  let exportSeq = 0; // makes every Android CACHE export copy unique
+  // Android WebView ignores a[download] blob links, so native exports go
+  // through Capacitor Filesystem + the system share sheet. Resolves true
+  // only when the file was handed off; callers must not claim success or
+  // proceed past an auto-backup when this resolves false.
+  async function download(name, text, type) {
+    const plugins = window.Capacitor && window.Capacitor.Plugins;
+    if (isNative() && plugins && plugins.Filesystem && plugins.Share) {
+      let written = null, shared = false;
+      // Export names carry only a day stamp, so two same-kind exports on
+      // one day would share one CACHE path: the second write would
+      // overwrite the first copy and the first export's grace-period
+      // delete would then remove the second copy while its recipient
+      // may still be reading it. Give every CACHE copy a unique name
+      // (the share title keeps the friendly name); the startup cleanup
+      // pattern still matches the unique names.
+      const unique = Date.now().toString(36) + "-" + (++exportSeq).toString(36) +
+        "-" + Math.random().toString(36).slice(2, 8);
+      const cacheName = /(\.secureforge\.json|\.[^.]+)$/.test(name)
+        ? name.replace(/(\.secureforge\.json|\.[^.]+)$/, "-" + unique + "$1")
+        : name + "-" + unique;
+      sharingFile = true;
+      try {
+        written = await plugins.Filesystem.writeFile(
+          { path: cacheName, data: text, directory: "CACHE", encoding: "utf8" });
+        await plugins.Share.share({ title: name, files: [written.uri] });
+        shared = true;
+        return true;
+      } catch {
+        toast("Export was cancelled or could not be shared. Nothing was exported.", true);
+        return false;
+      } finally {
+        // The CACHE copy may hold readable secrets (plain export) and
+        // must not linger, but deleting it the instant Share resolves
+        // can starve a recipient app that reads the granted URI lazily.
+        // After a successful share, delete after a grace period with
+        // retries; a cancelled/failed share has no recipient, so delete
+        // immediately. A copy stranded by an app kill is removed by the
+        // startup cleanup below.
+        if (written && plugins.Filesystem.deleteFile) {
+          const remove = async attempt => {
+            try { await plugins.Filesystem.deleteFile({ path: cacheName, directory: "CACHE" }); }
+            catch { if (attempt < 3) setTimeout(() => remove(attempt + 1), 15000); }
+          };
+          if (shared) setTimeout(() => remove(1), 60000);
+          else await remove(1); // cancelled: same retry path, not one attempt
+        }
+        sharingFile = false; markActivity();
+      }
+    }
+    if (isNative()) {
+      toast("Export is unavailable in this Android build. Nothing was exported.", true);
+      return false;
+    }
+    // Windows shell: a blob a[download] click cannot report whether the
+    // user cancelled the save dialog, so it must never gate a Replace
+    // on its "success". The desktop bridge shows the real save dialog
+    // and resolves only after the file is actually written; cancel or
+    // a write error resolves false and the caller stops.
+    const desktop = window.SecureForgeDesktop;
+    if (desktop && typeof desktop.saveFile === "function") {
+      try {
+        const result = await desktop.saveFile(name, text);
+        if (result && result.ok) return true;
+        toast(result && result.canceled
+          ? "Export was cancelled. Nothing was exported."
+          : "Export could not be saved. Nothing was exported.", true);
+        return false;
+      } catch {
+        toast("Export could not be saved. Nothing was exported.", true);
+        return false;
+      }
+    }
     const blob = new Blob([text], { type: type || "application/json" });
     const url = URL.createObjectURL(blob);
     const a = h("a", { href: url, download: name });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
   }
   function stamp() { return Core.localDateStamp(); }
   function cloneVault(vault) { return JSON.parse(JSON.stringify(vault || session.vault)); }
@@ -102,7 +228,7 @@
   function promptPasswordModal(title, body) {
     return new Promise(resolve => {
       modalResolve = resolve;
-      const input = h("input", { type: "password", autocomplete: "current-password", "aria-label": "Backup master password" });
+      const input = h("input", { type: "password", autocomplete: "off", "aria-label": "Backup master password" });
       const err = h("div", {});
       const okBtn = h("button", { class: "btn primary", text: "Decrypt backup" });
       okBtn.addEventListener("click", () => { const v = input.value; input.value = ""; closeModal(v || null); });
@@ -134,6 +260,23 @@
   function loadEnvelopeRaw() {
     try { return localStorage.getItem(STORE_KEY); } catch { return null; }
   }
+  // Another tab may have replaced the vault while this tab was locked,
+  // picking/sharing a file, or awaiting crypto. The storage event is a
+  // courtesy, not a guarantee, so every commit re-reads storage and
+  // refuses to overwrite an envelope this tab did not start from.
+  function storedEnvelopeIs(expected) {
+    const raw = loadEnvelopeRaw();
+    if (!expected) return raw === null;
+    if (!raw) return false;
+    try {
+      return JSON.stringify(Core.validateEnvelope(JSON.parse(raw))) ===
+        JSON.stringify(Core.validateEnvelope(expected));
+    } catch { return false; }
+  }
+  function assertStoredEnvelopeIs(expected) {
+    if (!storedEnvelopeIs(expected))
+      throw new Error("The vault was changed in another tab; nothing was changed. Unlock the current vault to continue.");
+  }
   // Persist an envelope, throwing a clear error on quota/unavailable
   // storage. Callers must commit in-memory state only after this succeeds,
   // so a failed save never looks successful and never half-applies.
@@ -148,17 +291,69 @@
     }
     return text;
   }
+  // Erase the stored vault and verify removal; never claim deletion when
+  // storage refused (H6: swallowed removeItem failures).
+  function eraseStoredVault() {
+    try { localStorage.removeItem(STORE_KEY); } catch { return false; }
+    try { return localStorage.getItem(STORE_KEY) === null; } catch { return false; }
+  }
   // Transactional save: encrypt the candidate vault, write it, and only
   // then commit it as the live vault. On failure the live vault, the stored
   // envelope, and the screen all keep the previous state (rollback).
-  async function saveVault(candidate) {
-    const next = candidate || session.vault;
-    const result = await Core.encryptVault(next, null,
-      { key: session.key, salt: session.salt, iterations: session.iterations });
-    persistEnvelope(result.envelope);
-    envelope = result.envelope;
-    session.vault = Core.normalizeVault(next);
-    totpCache.clear();
+  let saveQueue = Promise.resolve();
+  let vaultOpsInFlight = 0; // queued/running vault operations (Back warning)
+  // Every vault-replacing operation (save, master-password change) runs
+  // through this one queue; an operation outside it could persist an
+  // envelope encrypted under a stale key/session over a newer one.
+  function enqueueVaultOp(run) {
+    vaultOpsInFlight++;
+    const tracked = async () => {
+      try { return await run(); } finally { vaultOpsInFlight--; }
+    };
+    const pending = saveQueue.then(tracked, tracked);
+    saveQueue = pending.catch(() => {});
+    return pending;
+  }
+  // candidate may be a mutator function: it receives a fresh clone of the
+  // latest committed vault *inside* the queue, so two rapid changes can
+  // never clone the same stale vault and silently drop the first change.
+  function saveVault(candidate, opts) {
+    // Serialize saves: concurrent encrypt/persist races must never let an
+    // older candidate overwrite a newer one. Session is rechecked after
+    // the async encrypt so a lock during saving cannot resurrect state.
+    return enqueueVaultOp(async () => {
+      const startSession = session;
+      if (!startSession) throw new Error("Vault is locked.");
+      const startEnvelope = envelope;
+      assertStoredEnvelopeIs(startEnvelope);
+      const next = typeof candidate === "function"
+        ? candidate(cloneVault(startSession.vault))
+        : (candidate || startSession.vault);
+      const result = await Core.encryptVault(next, null,
+        { key: startSession.key, salt: startSession.salt, iterations: startSession.iterations });
+      if (session !== startSession) throw new Error("Vault locked while saving; nothing was changed.");
+      assertStoredEnvelopeIs(startEnvelope);
+      // Undo snapshot inside the queue, after earlier saves have landed
+      // and immediately before this commit replaces the envelope: a
+      // snapshot taken outside the queue could capture an envelope that
+      // a queued save was about to supersede, so Undo would roll back
+      // past a change the user had already made.
+      const priorUndoRaw = opts && opts.snapshotLabel ? captureUndoRaw() : null;
+      const snapshotOk = opts && opts.snapshotLabel
+        ? saveUndoSnapshot(opts.snapshotLabel) : null;
+      try { persistEnvelope(result.envelope); }
+      catch (e) {
+        // The commit failed, so the new snapshot must not stay behind
+        // (it would later roll back past unrelated changes) and the
+        // previous undo snapshot it replaced is restored as-is.
+        if (opts && opts.snapshotLabel) restoreUndoRaw(priorUndoRaw);
+        throw e;
+      }
+      envelope = result.envelope;
+      session.vault = Core.normalizeVault(next);
+      totpCache.clear();
+      return snapshotOk;
+    });
   }
   // Keep the previous ciphertext so a restore/import can be undone. Only
   // ciphertext is stored, under its own key, with a label and time.
@@ -199,6 +394,17 @@
     } catch { return null; }
   }
   function clearUndoSnapshot() { try { localStorage.removeItem(UNDO_KEY); } catch {} }
+  // Raw undo-slot capture/restore so a failed commit can put back the
+  // exact previous snapshot instead of leaving its own behind.
+  function captureUndoRaw() {
+    try { return localStorage.getItem(UNDO_KEY); } catch { return null; }
+  }
+  function restoreUndoRaw(raw) {
+    try {
+      if (raw === null) localStorage.removeItem(UNDO_KEY);
+      else localStorage.setItem(UNDO_KEY, raw);
+    } catch {}
+  }
   async function undoLastRestore() {
     const snap = loadUndoSnapshot();
     if (!snap) { toast("There is no undo snapshot on this device.", true); return; }
@@ -208,11 +414,30 @@
       body: "This replaces the current device vault with the encrypted snapshot saved " + when +
         " (" + snap.label + "), including its master password at that time. " +
         "Changes made since then will be lost. You will need to unlock again." }))) return;
-    try { persistEnvelope(snap.envelope); } catch { return; }
-    clearUndoSnapshot();
-    envelope = snap.envelope;
+    const wasUnlocked = !!session;
+    try {
+      // Through the queue: a save still in flight must land (or fail on
+      // its session recheck) before the snapshot replaces the envelope,
+      // never persist over the restored vault afterwards.
+      await enqueueVaultOp(async () => {
+        if (!storedEnvelopeIs(envelope))
+          throw new Error("changed-in-another-tab");
+        persistEnvelope(snap.envelope);
+        clearUndoSnapshot();
+        envelope = snap.envelope;
+      });
+    } catch (e) {
+      if (e && e.message === "changed-in-another-tab")
+        toast("The vault was changed in another tab, so undo was not applied. Unlock the current vault to continue.", true);
+      return;
+    }
     lockApp("Previous vault restored. Unlock with its master password.");
     renderLock();
+    // From the lock screen there is no session, so lockApp above
+    // returns early and its confirmation toast never shows; say it
+    // here or the undo looks like it silently did nothing.
+    if (!wasUnlocked)
+      toast("Previous vault restored. Unlock with its master password.");
   }
   function previewText(vault, env) {
     const sum = Core.summarizeItems(vault.items);
@@ -232,6 +457,17 @@
       bar.style.width = Math.min(100, bits / 1.4) + "%";
       label.textContent = input.value ? "Estimated strength: " + Core.strengthLabel(bits) + " (" + bits + " bits)" : "";
     });
+  }
+  // Keep an editor password field's Show/Hide toggle in sync when the
+  // password is revealed programmatically (Generate, generator "Use in
+  // new login") instead of by tapping the toggle itself.
+  function syncPasswordToggle(input) {
+    const row = input && input.parentElement;
+    const btn = row && row.querySelector("[data-password-toggle]");
+    if (!btn) return;
+    const shown = input.type !== "password";
+    btn.textContent = shown ? "Hide" : "Show";
+    btn.setAttribute("aria-pressed", String(shown));
   }
   // Wrap a password input with a Show/Hide toggle so long passphrases can
   // be checked while typing, especially on phones.
@@ -264,7 +500,7 @@
           h("button", { class: "btn danger", text: "Erase and start again", onclick: async () => {
             if (await confirmModal({ title: "Erase damaged vault?", danger: true, typed: "ERASE",
               body: "This permanently deletes the stored vault data on this device. Encrypted backups you exported elsewhere are not affected." })) {
-              try { localStorage.removeItem(STORE_KEY); } catch {}
+              if (!eraseStoredVault()) { toast("Could not erase the stored vault: device storage is unavailable. It has not been deleted.", true); return; }
               clearUndoSnapshot();
               envelope = null; renderLock();
             } } })
@@ -272,8 +508,8 @@
       return;
     }
     if (state.status === "none") {
-      const pw = h("input", { type: "password", autocomplete: "new-password", id: "setupPw", "aria-label": "Master password" });
-      const pw2 = h("input", { type: "password", autocomplete: "new-password", id: "setupPw2", "aria-label": "Confirm master password" });
+      const pw = h("input", { type: "password", autocomplete: "off", id: "setupPw", "aria-label": "Master password" });
+      const pw2 = h("input", { type: "password", autocomplete: "off", id: "setupPw2", "aria-label": "Confirm master password" });
       const bar = h("i", {}), label = h("div", { class: "strength-label" });
       strengthUI(pw, bar, label);
       const ack = h("input", { type: "checkbox", id: "setupAck" });
@@ -290,7 +526,7 @@
         h("p", { class: "muted lock-intro", text: "One master password unlocks everything in SecureForge. It is never stored or sent anywhere." }),
         h("label", { for: "setupPw", text: "Master password (at least 12 characters)" }),
         passwordField(pw, "master password"),
-        h("p", { class: "hint", text: "Tip: several unrelated words make a strong password that is easier to type and remember." }),
+        h("p", { class: "hint", text: "Tip: use 12 generated words (about 91 bits with the appended number) or another password of at least 80 bits." }),
         h("div", { class: "strength" }, [bar]), label,
         h("label", { for: "setupPw2", text: "Type it again" }), passwordField(pw2, "confirmation password"),
         matchLabel,
@@ -303,7 +539,7 @@
       form.addEventListener("submit", async e => {
         e.preventDefault(); err.replaceChildren();
         const fail = m => err.appendChild(h("div", { class: "error", role: "alert", text: m }));
-        if (pw.value.length < 12) { fail("Master password must be at least 12 characters. A passphrase of several words is stronger and easier to remember."); pw.focus(); return; }
+        if (pw.value.length < 12) { fail("Master password must be at least 12 characters. A 12-word generated passphrase is much stronger."); pw.focus(); return; }
         if (pw.value.length > 1024) { fail("Master password must be at most 1,024 characters."); pw.focus(); return; }
         if (pw.value !== pw2.value) { fail("Passwords do not match."); pw2.focus(); return; }
         if (!ack.checked) { fail("Please tick the box to confirm you understand there is no password recovery."); ack.focus(); return; }
@@ -311,13 +547,27 @@
         try {
           const fresh = Core.emptyVault();
           const result = await Core.encryptVault(fresh, pw.value, {});
+          if (loadEnvelopeRaw() !== null) {
+            renderLock();
+            // renderLock replaced this form, so the form's error box is
+            // detached; report via toast or the message is silently lost.
+            toast("A vault was created in another tab; unlock it instead of replacing it.", true);
+            return;
+          }
           persistEnvelope(result.envelope); // commit only after the write succeeds
+          // A stale undo snapshot from a previous vault must never
+          // resurrect it over this newly created one.
+          clearUndoSnapshot();
           session = { vault: fresh, key: result.key, salt: result.salt, iterations: result.iterations };
           envelope = result.envelope;
           pw.value = pw2.value = "";
           enterApp();
           toast("Vault created. Choose what to add first.");
-        } catch (ex) { session = null; fail(ex.message || "Could not create the vault."); }
+        } catch (ex) { session = null;
+          // "storage" is persistEnvelope's sentinel; it already showed
+          // the plain storage-full toast, never leak the raw sentinel.
+          if (!ex || ex.message !== "storage")
+            fail((ex && ex.message) || "Could not create the vault."); }
         btn.disabled = false; btn.textContent = "Create encrypted vault";
       });
       body.appendChild(form);
@@ -325,7 +575,7 @@
       return;
     }
     // Unlock existing vault.
-    const pw = h("input", { type: "password", autocomplete: "current-password", id: "unlockPw", "aria-label": "Master password" });
+    const pw = h("input", { type: "password", autocomplete: "off", id: "unlockPw", "aria-label": "Master password" });
     const err = h("div", {});
     const btn = h("button", { class: "btn primary block", type: "submit", text: "Unlock vault" });
     const form = h("form", { "aria-label": "Unlock vault" }, [
@@ -341,8 +591,57 @@
       if (!pw.value) { err.appendChild(h("div", { class: "error", role: "alert", text: "Enter your master password." })); return; }
       btn.disabled = true; btn.textContent = "Unlocking…";
       try {
-        const result = await Core.decryptVault(envelope, pw.value);
+        // Re-read at submit: another tab may have replaced the vault
+        // while this lock screen sat open; never unlock (and later
+        // overwrite) the stale envelope captured at render time.
+        const freshState = loadEnvelope();
+        if (freshState.status !== "ok") { renderLock(); return; }
+        const startEnvelope = envelope;
+        const result = await Core.decryptVault(startEnvelope, pw.value);
+        // Decryption takes a while; another tab may have replaced the
+        // vault meanwhile. Entering with the stale vault would let
+        // this tab's next save fight the newer envelope, so refuse
+        // and reload the lock screen for the current vault instead.
+        if (!storedEnvelopeIs(startEnvelope)) {
+          pw.value = "";
+          renderLock();
+          toast("The vault was changed in another tab while unlocking, so this unlock was not applied. Unlock the current vault to continue.", true);
+          return;
+        }
         session = { vault: result.vault, key: result.key, salt: result.salt, iterations: result.iterations };
+        // Legacy KDF upgrade: a vault below the current iteration
+        // default can only be re-derived where the master password
+        // exists, which is here at unlock (the session deliberately
+        // never retains the password, so a later save cannot do it).
+        // Re-encrypt the same vault under a fresh salt at the current
+        // default and persist only if storage still holds the exact
+        // envelope just unlocked; any failure keeps the legacy
+        // envelope and the unlocked session exactly as they were.
+        if (result.iterations < Core.KDF_ITERATIONS) {
+          try {
+            const upgraded = await Core.encryptVault(result.vault, pw.value,
+              { iterations: Core.KDF_ITERATIONS });
+            if (storedEnvelopeIs(startEnvelope)) {
+              persistEnvelope(upgraded.envelope);
+              envelope = upgraded.envelope;
+              session = { vault: result.vault, key: upgraded.key,
+                salt: upgraded.salt, iterations: upgraded.iterations };
+            }
+          } catch (e) {
+            // Storage toast already shown; the legacy envelope is
+            // untouched and this unlock still proceeds with it.
+            if (e && e.message === "storage")
+              toast("Vault unlocked. Its older key-derivation settings could not be upgraded because storage is unavailable; SecureForge will retry at the next unlock.", true);
+          }
+          // The upgrade derive is another window for another tab to
+          // replace the vault; never enter with a stale session.
+          if (!storedEnvelopeIs(envelope)) {
+            session = null; pw.value = "";
+            renderLock();
+            toast("The vault was changed in another tab while unlocking, so this unlock was not applied. Unlock the current vault to continue.", true);
+            return;
+          }
+        }
         pw.value = "";
         enterApp();
       } catch (ex) {
@@ -361,9 +660,30 @@
       return await new Promise(resolve => {
         const input = h("input", { type: "file", accept, class: "sr-only", "aria-label": "Choose file" });
         document.body.appendChild(input);
-        input.addEventListener("change", () => { const f = input.files[0] || null; input.remove(); resolve(f); });
-        input.addEventListener("cancel", () => { input.remove(); resolve(null); });
-        input.click();
+        let settled = false;
+        const settle = f => {
+          if (settled) return; settled = true;
+          window.removeEventListener("focus", onReturn);
+          document.removeEventListener("visibilitychange", onReturn);
+          input.remove(); resolve(f);
+        };
+        // Some WebViews never fire "cancel": when the window regains
+        // focus/visibility with no file chosen, treat it as a cancel so
+        // pickingFile cannot suppress auto-lock forever.
+        const onReturn = () => {
+          if (document.hidden) return; // picker just opened, not a return
+          setTimeout(() => {
+            if (!input.files || !input.files.length) settle(null);
+          }, 600);
+        };
+        input.addEventListener("change", () => settle(input.files[0] || null));
+        input.addEventListener("cancel", () => settle(null));
+        window.addEventListener("focus", onReturn);
+        document.addEventListener("visibilitychange", onReturn);
+        // Hard cap: a WebView that fires no change/cancel/focus event at
+        // all must not suppress auto-lock forever.
+        setTimeout(() => settle(null), 5 * 60 * 1000);
+        try { input.click(); } catch { settle(null); }
       });
     } finally { pickingFile = false; markActivity(); }
   }
@@ -377,30 +697,56 @@
       const file = await pickFile(".json,application/json");
       if (!file) return;
       const text = await readFileText(file, Core.LIMITS.envelopeBytes);
-      let env; try { env = Core.validateEnvelope(JSON.parse(text)); }
+      let env; try { env = Core.parseEnvelopeText(text); }
       catch { toast("That file is not a valid SecureForge encrypted backup.", true); return; }
       const password = await promptPasswordModal("Restore encrypted backup",
         "Enter the master password that protects this backup. Restoring replaces the vault stored on this device.");
       if (!password) return;
       const result = await Core.decryptVault(env, password);
-      const hadVault = !!loadEnvelopeRaw();
+      const rawCurrent = loadEnvelopeRaw();
+      const hadVault = !!rawCurrent;
+      let currentEnvelope = null;
+      if (rawCurrent) {
+        try { currentEnvelope = Core.validateEnvelope(JSON.parse(rawCurrent)); } catch { currentEnvelope = null; }
+      }
+      const corruptCurrent = hadVault && !currentEnvelope;
       if (!(await confirmModal({ title: "Replace device vault?", danger: true, okLabel: "Replace vault",
         body: previewText(result.vault, env) + "\n\n" +
-          (hadVault
-            ? "This replaces the vault currently stored on this device. Before replacing, SecureForge downloads an encrypted auto-backup of the current vault and keeps an undo snapshot on this device."
-            : "No vault is currently stored on this device.") }))) return;
+          (!hadVault ? "No vault is currently stored on this device."
+            : corruptCurrent
+              ? "The vault currently stored on this device is damaged, so no undo snapshot can be kept for it. Before replacing, SecureForge downloads the damaged data as-is for inspection; restoring then permanently replaces it."
+              : "This replaces the vault currently stored on this device. Before replacing, SecureForge downloads an encrypted auto-backup of the current vault and keeps an undo snapshot on this device.") }))) return;
       let snapshotOk = true;
-      if (hadVault && envelope) {
-        download("secureforge-auto-backup-before-restore-" + stamp() + ".secureforge.json",
-          JSON.stringify(envelope, null, 2));
-        snapshotOk = saveUndoSnapshot("before lock-screen restore");
+      const priorUndoRaw = captureUndoRaw();
+      if (hadVault) {
+        const backedUp = await download(
+          corruptCurrent ? "secureforge-damaged-vault-before-restore-" + stamp() + ".txt"
+            : "secureforge-auto-backup-before-restore-" + stamp() + ".secureforge.json",
+          corruptCurrent ? rawCurrent : JSON.stringify(currentEnvelope, null, 2),
+          corruptCurrent ? "text/plain" : "application/json");
+        if (!backedUp) return; // never replace without the promised backup
+        if (currentEnvelope) {
+          envelope = currentEnvelope;
+          snapshotOk = saveUndoSnapshot("before lock-screen restore");
+        } else { clearUndoSnapshot(); snapshotOk = false; }
       }
-      persistEnvelope(env);
+      if (loadEnvelopeRaw() !== rawCurrent) {
+        restoreUndoRaw(priorUndoRaw);
+        throw new Error("The vault was changed in another tab during restore; nothing was changed. Try again from the current vault.");
+      }
+      try { persistEnvelope(env); }
+      catch (e) { restoreUndoRaw(priorUndoRaw); throw e; }
+      // Restoring onto an empty device must not keep a stale undo
+      // snapshot from some previous vault either.
+      if (!hadVault) clearUndoSnapshot();
       envelope = env;
       session = { vault: result.vault, key: result.key, salt: result.salt, iterations: result.iterations };
       enterApp();
-      toast("Encrypted backup restored." + (hadVault ? undoNote(snapshotOk) : ""), hadVault && !snapshotOk);
-    } catch (e) { toast(e.message, true); }
+      toast("Encrypted backup restored." +
+        (corruptCurrent ? " The damaged previous vault was downloaded before replacing; undo is not available for it."
+          : hadVault ? undoNote(snapshotOk) : ""),
+        hadVault && !snapshotOk);
+    } catch (e) { if (!e || e.message !== "storage") toast(e.message, true); }
   }
 
   // ---------- App shell ----------
@@ -415,13 +761,22 @@
   }
   function lockApp(reason) {
     if (!session) return;
-    session = null; sheetState = null;
+    // Locking (auto-lock, lock-on-hide, another tab) cannot keep a
+    // plaintext editor draft without defeating the lock, so the draft
+    // is discarded — but never silently.
+    if (reason && sheetState && sheetState.dirty)
+      reason += " Unsaved editor changes were discarded.";
+    session = null; sheetState = null; deadSheetEntry = false;
     gen.value = "";
     totpCache.clear();
     // Best-effort: do not leave a copied secret behind after locking.
     clearClipboardNow();
     clearClipboardTimer(); clipboardValue = null;
     stopTicker();
+    closeModal(false); // a discard/confirm dialog must not outlive the lock
+    // Neutralize the sheet's history entry: the sheet is gone, so a
+    // leftover sfSheet entry would eat a Back press after unlocking.
+    try { history.replaceState({ sfView: view }, ""); } catch {}
     $("#sheetRoot").replaceChildren();
     $$(".panel").forEach(p => p.replaceChildren());
     renderLock();
@@ -433,7 +788,7 @@
   }
   function stopTicker() { if (tickTimer) { clearInterval(tickTimer); tickTimer = null; } }
   function tick() {
-    if (!session || pickingFile) return; // the OS file picker is not inactivity
+    if (!session || pickingFile || sharingFile) return; // OS picker/share sheet is not inactivity
     const mins = session.vault.settings.autoLockMinutes;
     const badge = $("#autoLockBadge");
     if (mins > 0) {
@@ -454,18 +809,18 @@
   // Another tab replacing the vault must not be silently overwritten by
   // this tab's next save: lock here and make the user unlock the new vault.
   window.addEventListener("storage", e => {
-    if (e.key !== STORE_KEY || !session) return;
+    if (!session || (e.key !== null && e.key !== STORE_KEY)) return;
     if (e.newValue !== JSON.stringify(envelope))
       lockApp("The vault was changed in another tab, so this tab locked to avoid overwriting it. Unlock to continue.");
   });
   document.addEventListener("visibilitychange", () => {
-    if (!session || pickingFile) return;
+    if (!session || pickingFile || sharingFile) return;
     if (document.hidden && session.vault.settings.lockOnHide)
       lockApp("Vault locked because the app was hidden.");
     else if (!document.hidden) tick(); // enforce idle auto-lock immediately on return
   });
   window.addEventListener("pagehide", () => {
-    if (session && !pickingFile && session.vault.settings.lockOnHide)
+    if (session && !pickingFile && !sharingFile && session.vault.settings.lockOnHide)
       lockApp("Vault locked because the app was hidden.");
   });
   window.addEventListener("focus", () => { if (session) tick(); });
@@ -481,6 +836,7 @@
     pro: ["Pro & Support", "Free stays complete; Pro, license key, and sponsoring"]
   };
   function showView(name, replace) {
+    if (!session) return; // locked mid-await: never render vault data
     view = name;
     $$(".rail-btn[data-view]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.view === name)));
     for (const key of Object.keys(VIEW_META)) $("#panel-" + key).hidden = key !== name;
@@ -493,6 +849,10 @@
     if (name === "guide") renderGuide();
     if (name === "pro") renderPro();
     const state = { sfView: name };
+    // A new/replaced view entry supersedes any dead sheet entry: a
+    // pushed entry leaves the dead one below, where the popstate
+    // sfSheet skip handles it; a replaced entry overwrites it.
+    deadSheetEntry = false;
     if (replace) history.replaceState(state, ""); else history.pushState(state, "");
     markActivity();
   }
@@ -508,8 +868,22 @@
   $("#addBtn").addEventListener("click", () => openEditor(null));
   window.addEventListener("popstate", async e => {
     if (!session) return;
-    if (modalResolve) { closeModal(false); return; }
-    if (sheetState) { await requestCloseSheet(); return; }
+    if (modalResolve) { deadSheetEntry = false; closeModal(false); return; }
+    if (sheetState) {
+      // Back consumed the sheet entry; if the user keeps editing (discard
+      // cancelled), restore it so the next Back closes the sheet again.
+      if (!(await requestCloseSheet(true)))
+        history.pushState({ sfView: view, sfSheet: true }, "");
+      return;
+    }
+    // A sheet closed from the UI leaves its history entry behind; landing
+    // on it must skip straight past instead of eating a Back press.
+    if (e.state && e.state.sfSheet) { history.back(); return; }
+    // Back just left a UI-closed sheet's dead entry and landed on the
+    // view entry below it: nothing visibly changed, so that press
+    // would be eaten. Skip once more in the same press so Back does
+    // what the user sees (previous view, or leave at the root).
+    if (deadSheetEntry) { deadSheetEntry = false; history.back(); return; }
     const target = e.state && e.state.sfView;
     if (target && target !== view) showView(target, true);
   });
@@ -537,6 +911,8 @@
   }
   async function copySecret(value, label) {
     if (!value) { toast("Nothing to copy.", true); return; }
+    if (!session) { toast("Unlock the vault before copying a secret.", true); return; }
+    const startSession = session;
     try {
       await navigator.clipboard.writeText(value);
     } catch {
@@ -547,9 +923,19 @@
       ta.remove();
       if (!ok) { toast("Clipboard is unavailable on this platform.", true); return; }
     }
+    // Lock race: the vault may have locked (auto-lock, lock-on-hide,
+    // another tab) while the clipboard write was in flight. lockApp
+    // already ran its clipboard clear before this secret landed, so
+    // clear it now instead of leaving it behind a locked vault with
+    // only a fresh timer between it and the next user of the device.
+    if (!session || session !== startSession) {
+      clipboardValue = value;
+      await clearClipboardNow();
+      return;
+    }
     clipboardValue = value;
     clearClipboardTimer();
-    const secs = session ? session.vault.settings.clipboardSeconds : 30;
+    const secs = session.vault.settings.clipboardSeconds;
     toast(label + " copied" + (secs > 0 ? ". Clipboard clears in " + secs + " seconds where permitted." : "."));
     if (secs > 0) {
       clipboardTimer = setTimeout(() => { clipboardTimer = null; clearClipboardNow(); }, secs * 1000);
@@ -564,6 +950,7 @@
     return Array.from(set).sort();
   }
   function renderVault() {
+    if (!session) return;
     const panel = $("#panel-vault"); panel.replaceChildren();
     const items = session.vault.items;
     if (!items.length) {
@@ -602,8 +989,8 @@
       option("created", "Sort: Recently created", session.vault.settings.sort)
     ]);
     sortSel.addEventListener("change", async () => {
-      const candidate = cloneVault(); candidate.settings.sort = sortSel.value;
-      try { await saveVault(candidate); } catch { sortSel.value = session.vault.settings.sort; return; }
+      const sortValue = sortSel.value;
+      try { await saveVault(c => { c.settings.sort = sortValue; return c; }); } catch { if (session) sortSel.value = session.vault.settings.sort; return; }
       renderGrid();
     });
     const chips = h("div", { class: "chips", role: "group", "aria-label": "Filters" });
@@ -693,14 +1080,25 @@
   async function updateTotpDisplays() {
     if (!session) return;
     const nowSec = Math.floor(Date.now() / 1000);
+    const startSession = session;
+    // The same item can show two countdown bars at once (vault grid card
+    // plus the open detail sheet). Every matching bar must move: picking
+    // only the first match always returned the grid card (it precedes
+    // the sheet in the DOM), leaving the sheet bar frozen at full width.
+    const barsById = new Map();
+    for (const bar of $$("[data-totp-bar]")) {
+      const list = barsById.get(bar.dataset.totpBar);
+      if (list) list.push(bar); else barsById.set(bar.dataset.totpBar, [bar]);
+    }
     for (const el of $$("[data-totp-id]")) {
-      const item = session.vault.items.find(i => i.id === el.dataset.totpId);
+      if (session !== startSession) return; // locked mid-loop
+      const item = startSession.vault.items.find(i => i.id === el.dataset.totpId);
       if (!item || !item.totpSecret) continue;
       const period = item.period || 30;
       const counter = Math.floor(nowSec / period);
       const secondsLeft = period - (nowSec % period);
-      const bar = document.querySelector('[data-totp-bar="' + item.id + '"]');
-      if (bar) bar.style.width = (secondsLeft / period * 100) + "%";
+      for (const bar of barsById.get(item.id) || [])
+        bar.style.width = (secondsLeft / period * 100) + "%";
       const cached = totpCache.get(item.id);
       if (cached && cached.counter === counter) {
         if (el.textContent !== cached.grouped) el.textContent = cached.grouped;
@@ -708,37 +1106,53 @@
       }
       try {
         const r = await Core.totpCode(item.totpSecret, item);
+        // Lock may have fired during the await and cleared the cache;
+        // never cache or render a code behind the lock screen.
+        if (session !== startSession) return;
         const grouped = r.code.length === 6 ? r.code.slice(0, 3) + " " + r.code.slice(3) : r.code;
         totpCache.set(item.id, { counter: r.counter, grouped });
         if (el.textContent !== grouped) el.textContent = grouped;
-      } catch { el.textContent = "Invalid secret"; }
+      } catch { if (session === startSession) el.textContent = "Invalid secret"; }
     }
   }
 
   // ---------- Sheet: detail & editor ----------
   function openSheet(node, state) {
+    // Reopening over an open sheet (favorite toggle, detail -> editor)
+    // replaces its history entry instead of stacking dead entries that
+    // each eat a later Back press.
+    const replacing = !!sheetState;
     sheetState = state;
     const back = h("div", { class: "sheet-back" }, [node]);
     back.addEventListener("mousedown", async e => { if (e.target === back) await requestCloseSheet(); });
     $("#sheetRoot").replaceChildren(back);
-    history.pushState({ sfView: view, sfSheet: true }, "");
+    if (replacing) history.replaceState({ sfView: view, sfSheet: true }, "");
+    else { deadSheetEntry = false; history.pushState({ sfView: view, sfSheet: true }, ""); }
     const first = node.querySelector("input,select,textarea,button:not(.icon-btn)") || node.querySelector("button");
     if (first) first.focus();
     updateTotpDisplays();
   }
   function closeSheet(force) {
     $("#sheetRoot").replaceChildren();
+    // Closing from the UI leaves the sheet's history entry current
+    // and dead; remember it so the next Back skips it in the same
+    // press. force (lock screen, or Back already consumed the
+    // entry) must not set the flag.
+    if (sheetState && !force) deadSheetEntry = true;
     sheetState = null;
   }
-  async function requestCloseSheet() {
+  async function requestCloseSheet(fromPopstate) {
     if (!sheetState) return true;
     if (sheetState.dirty) {
       const discard = await confirmModal({ title: "Discard unsaved changes?", danger: true,
         okLabel: "Discard changes",
         body: "This item has unsaved changes. Discarding will lose them; the saved vault item stays unchanged." });
       if (!discard) return false;
+      // Auto-lock/lock-on-hide may have fired while the dialog was open:
+      // the sheet and session are already gone, nothing left to close.
+      if (!session || !sheetState) return true;
     }
-    closeSheet();
+    closeSheet(!!fromPopstate);
     if (view === "vault") renderVault();
     return true;
   }
@@ -782,16 +1196,14 @@
         body.appendChild(detailRow("Strength", Core.strengthLabel(bits) + " (" + bits + " bits)"));
       }
       if (item.url) body.appendChild(detailRow("Website", item.url,
-        h("button", { class: "btn small", text: "Open", onclick: () => {
-          if (window.SecureForgeDesktop && window.SecureForgeDesktop.openExternal) window.SecureForgeDesktop.openExternal(item.url);
-          else window.open(item.url, "_blank", "noopener,noreferrer");
-        } })));
+        h("button", { class: "btn small", text: "Open", onclick: () => openWebsite(item.url) })));
       if (item.totpSecret) {
         body.appendChild(h("div", { class: "detail-row" }, [
           h("span", { class: "k", text: "Two-factor code" }),
           h("span", { class: "totp-code", "data-totp-id": item.id, text: "••• •••" }),
           h("button", { class: "btn small", text: "Copy code", onclick: async () => {
-            const r = await Core.totpCode(item.totpSecret, item); copySecret(r.code, "TOTP code"); } })
+            try { const r = await Core.totpCode(item.totpSecret, item); copySecret(r.code, "TOTP code"); }
+            catch { toast("This item's secret key is not valid Base32, so no code can be copied. Edit the item to fix it.", true); } } })
         ]));
         body.appendChild(h("div", { class: "totp-bar" }, [h("i", { "data-totp-bar": item.id })]));
         if (item.totpIssuer) body.appendChild(detailRow("Issuer", item.totpIssuer));
@@ -808,18 +1220,19 @@
       body.appendChild(h("div", { class: "row-actions" }, [
         h("button", { class: "btn primary", text: "Edit", onclick: () => openEditor(item.id) }),
         h("button", { class: "btn", text: item.favorite ? "★ Remove favorite" : "☆ Add to favorites", onclick: async () => {
-          const candidate = cloneVault();
-          const target = candidate.items.find(i => i.id === item.id);
-          target.favorite = !target.favorite; target.updatedAt = Date.now();
-          try { await saveVault(candidate); } catch { return; }
+          try { await saveVault(c => {
+            const target = c.items.find(i => i.id === item.id);
+            if (target) { target.favorite = !target.favorite; target.updatedAt = Date.now(); }
+            return c;
+          }); } catch { return; }
           openDetail(item.id); renderVault();
         } }),
         h("button", { class: "btn danger", text: "Delete", onclick: async () => {
           if (await confirmModal({ title: "Delete this item?", danger: true, okLabel: "Delete item",
             body: "“" + item.title + "” will be permanently removed from the encrypted vault." })) {
-            const candidate = cloneVault();
-            candidate.items = candidate.items.filter(i => i.id !== item.id);
-            try { await saveVault(candidate); } catch { return; }
+            try { await saveVault(c => {
+              c.items = c.items.filter(i => i.id !== item.id); return c;
+            }); } catch { return; }
             closeSheet(); renderVault(); toast("Item deleted.");
           } } }),
         h("button", { class: "btn ghost", text: "← Back to vault", onclick: () => requestCloseSheet() })
@@ -865,12 +1278,14 @@
       ...textField("username", "Username / email", { autocomplete: "off" }),
       h("label", { text: "Password" }),
       h("div", { class: "field-row" }, [pwInput,
-        h("button", { class: "btn", type: "button", text: "Show", onclick: e => {
+        h("button", { class: "btn", type: "button", text: "Show",
+          "data-password-toggle": "", "aria-pressed": "false", onclick: () => {
           pwInput.type = pwInput.type === "password" ? "text" : "password";
-          e.target.textContent = pwInput.type === "password" ? "Show" : "Hide"; } }),
+          syncPasswordToggle(pwInput); } }),
         h("button", { class: "btn", type: "button", text: "⚡ Generate", onclick: () => {
           pwInput.value = Core.generatePassword({ length: 20, symbols: true });
-          pwInput.type = "text"; pwInput.dispatchEvent(new Event("input")); markDirty();
+          pwInput.type = "text"; syncPasswordToggle(pwInput);
+          pwInput.dispatchEvent(new Event("input")); markDirty();
           toast("Strong password generated. Save the item to keep it."); } })
       ]),
       h("div", { class: "strength" }, [pwBar]), pwLabel,
@@ -882,8 +1297,15 @@
     fields.totpSecret = secretInput;
     const digitsSel = h("select", { "aria-label": "TOTP digits" },
       [6, 7, 8].map(d => option(String(d), d + " digits", String(draft.digits))));
+    const periodValues = Array.from(new Set([30, 60, draft.period]
+      .filter(p => Number.isInteger(p) && p >= 10 && p <= 120))).sort((a, b) => a - b);
     const periodSel = h("select", { "aria-label": "TOTP period" },
-      [30, 60].map(p => option(String(p), p + " seconds", String(draft.period))));
+      periodValues.map(p => option(String(p), p + " seconds", String(draft.period))));
+    const ensurePeriodOption = p => {
+      if (!Array.from(periodSel.options).some(o => o.value === String(p)))
+        periodSel.appendChild(option(String(p), p + " seconds", String(p)));
+      periodSel.value = String(p);
+    };
     const algoSel = h("select", { "aria-label": "TOTP algorithm" },
       ["SHA-1", "SHA-256", "SHA-512"].map(a => option(a, a, draft.algorithm)));
     fields.digits = digitsSel; fields.period = periodSel; fields.algorithm = algoSel;
@@ -895,12 +1317,12 @@
             const parsed = Core.parseOtpauth(otpLink.value);
             fields.title.value = parsed.title; secretInput.value = parsed.totpSecret;
             fields.totpIssuer.value = parsed.totpIssuer;
-            digitsSel.value = String(parsed.digits); periodSel.value = String(parsed.period);
+            digitsSel.value = String(parsed.digits); ensurePeriodOption(parsed.period);
             algoSel.value = parsed.algorithm; markDirty(); toast("otpauth link parsed.");
           } catch (e) { toast(e.message, true); }
         } })]),
       h("p", { class: "hint", text: "Or type the secret key the service showed you when you turned on two-factor sign-in:" }),
-      ...textField("totpIssuer", "Service name (optional)"),
+      ...textField("totpIssuer", "Service name (optional)", {}),
       h("label", { text: "Secret key (Base32)" }), secretInput,
       h("details", { class: "advanced" }, [
         h("summary", { text: "Advanced code settings (rarely needed)" }),
@@ -964,33 +1386,61 @@
       const candidate = {
         id: existing ? existing.id : undefined,
         type: typeSel.value, title: fields.title.value,
-        username: typeSel.value === "login" ? fields.username.value : "",
-        password: typeSel.value === "login" ? pwInput.value : "",
-        url: typeSel.value === "login" ? fields.url.value : "",
-        totpSecret: typeSel.value === "note" ? "" : secretInput.value,
+        username: fields.username.value,
+        password: pwInput.value,
+        url: fields.url.value,
+        totpSecret: secretInput.value,
         totpIssuer: fields.totpIssuer.value,
         digits: parseInt(digitsSel.value, 10), period: parseInt(periodSel.value, 10),
         algorithm: algoSel.value, notes: notesInput.value,
         category: categoryInput.value, favorite: favCheck.checked,
         createdAt: existing ? existing.createdAt : Date.now(), updatedAt: Date.now()
       };
+      // Fields hidden by the chosen type are not validated (and not
+      // kept): a note must not be blocked by a stale login URL or TOTP
+      // secret the user cannot see. normalizeItem drops them too.
+      if (candidate.type !== "login") { candidate.username = ""; candidate.password = ""; candidate.url = ""; }
+      if (candidate.type === "note") { candidate.totpSecret = ""; candidate.totpIssuer = ""; }
       if (!candidate.title.trim()) return fail("Title is required.");
+      // Refuse over-long fields plainly; normalizeItem's caps must never
+      // silently slice what the user typed (e.g. a 25,000-char note).
+      const tooLong = [["Title", candidate.title, Core.LIMITS.title],
+        ["Username", candidate.username, Core.LIMITS.username],
+        ["Password", candidate.password, Core.LIMITS.password],
+        ["Website", candidate.url, Core.LIMITS.url],
+        ["Secret key", candidate.totpSecret, Core.LIMITS.secret],
+        ["Service name", candidate.totpIssuer, 120],
+        ["Category", candidate.category, Core.LIMITS.category],
+        ["Notes", candidate.notes, Core.LIMITS.notes]]
+        .find(([, v, max]) => typeof v === "string" && v.length > max);
+      if (tooLong) return fail(tooLong[0] + " is too long: " +
+        tooLong[1].length.toLocaleString("en-US") + " characters, maximum " +
+        tooLong[2].toLocaleString("en-US") + ". Nothing was saved; shorten it first.");
       if (candidate.url && !Core.safeUrl(candidate.url)) return fail("Website must be a valid http:// or https:// address without embedded credentials.");
       if (candidate.type === "totp" && !candidate.totpSecret.trim()) { fail("A two-factor item needs the secret key, or a setup link filled in above."); secretInput.focus(); return; }
       if (candidate.totpSecret) { try { Core.base32Decode(candidate.totpSecret); }
-        catch { fail("That secret key is not valid Base32 (letters A–Z and digits 2–7). Check for copied spaces or missing characters."); secretInput.focus(); return; } }
+        catch { fail("That secret key is not valid Base32 (letters A–Z and digits 2–7). Check for copied spaces or missing characters.");
+          if (candidate.type === "login" && !totpOpen) { totpOpen = true; syncType(); }
+          secretInput.focus(); return; } }
       if (candidate.type === "note" && !candidate.notes.trim()) return fail("A secure note needs some text.");
       const seen = new Set(session.vault.items.filter(i => !existing || i.id !== existing.id).map(i => i.id));
       const item = Core.normalizeItem(candidate, seen);
       if (!item) return fail("Item is invalid.");
       if (!existing && session.vault.items.length >= Core.LIMITS.items)
         return fail("This vault already holds the maximum of " + Core.LIMITS.items.toLocaleString("en-US") + " items.");
-      const vaultCandidate = cloneVault();
-      if (existing) {
-        const idx = vaultCandidate.items.findIndex(i => i.id === existing.id);
-        vaultCandidate.items[idx] = item;
-      } else vaultCandidate.items.push(item);
-      try { await saveVault(vaultCandidate); } catch { return; }
+      try { await saveVault(c => {
+        if (existing) {
+          const idx = c.items.findIndex(i => i.id === existing.id);
+          if (idx < 0) throw new Error("This item no longer exists in the vault; nothing was changed.");
+          c.items[idx] = item;
+        } else {
+          if (c.items.length >= Core.LIMITS.items)
+            throw new Error("This vault already holds the maximum of " +
+              Core.LIMITS.items.toLocaleString("en-US") + " items.");
+          c.items.push(item);
+        }
+        return c;
+      }); } catch (e) { if (e.message !== "storage") fail(e.message); return; }
       closeSheet(); renderVault();
       toast(existing ? "Item updated and re-encrypted." : "Item added to the encrypted vault.");
     });
@@ -1034,7 +1484,7 @@
       toggle("lower", "Lowercase letters"), toggle("upper", "Uppercase letters"),
       toggle("digits", "Digits"), toggle("symbols", "Symbols"),
       toggle("ambiguous", "Include look-alike characters (l, I, 1, O, 0)"));
-    const wordsRange = h("input", { type: "range", min: "3", max: "10", value: String(gen.words), "aria-label": "Number of words" });
+    const wordsRange = h("input", { type: "range", min: "3", max: "12", value: String(gen.words), "aria-label": "Number of words" });
     const wordsLabel = h("span", { text: gen.words + " words" });
     wordsRange.addEventListener("input", () => { gen.words = parseInt(wordsRange.value, 10); wordsLabel.textContent = gen.words + " words"; generate(); });
     const sepSel = h("select", { "aria-label": "Word separator" },
@@ -1062,13 +1512,14 @@
           h("button", { class: "btn ghost", text: "Use in new login", onclick: () => {
             showView("vault"); openEditor(null);
             const pw = document.querySelector('.sheet input[type="password"]');
-            if (pw) { pw.value = gen.value; pw.type = "text"; pw.dispatchEvent(new Event("input", { bubbles: true })); }
+            if (pw) { pw.value = gen.value; pw.type = "text"; syncPasswordToggle(pw);
+              pw.dispatchEvent(new Event("input", { bubbles: true })); }
           } })
         ])
       ]),
       h("div", { class: "box" }, [
         h("h3", { text: "Options" }), h("label", { text: "What to generate" }), modeSel, pwBox, phraseBox,
-        h("p", { class: "muted", text: "Aim for 16+ characters (or 5+ words) for important accounts, and a long passphrase for the master password." })
+        h("p", { class: "muted", text: "Aim for at least 80 bits: 16+ random characters or 12 generated words. Use at least that much for the master password." })
       ])
     ]));
     if (!gen.value) generate(); else refreshStrength();
@@ -1083,31 +1534,29 @@
        [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "60 minutes"]]
         .map(([v, l]) => option(String(v), l, String(s.autoLockMinutes))));
     autoSel.addEventListener("change", async () => {
-      const candidate = cloneVault();
-      candidate.settings.autoLockMinutes = parseInt(autoSel.value, 10); markActivity();
-      try { await saveVault(candidate); } catch { autoSel.value = String(session.vault.settings.autoLockMinutes); return; }
+      const minutes = parseInt(autoSel.value, 10); markActivity();
+      try { await saveVault(c => { c.settings.autoLockMinutes = minutes; return c; }); } catch { if (session) autoSel.value = String(session.vault.settings.autoLockMinutes); return; }
       toast("Auto-lock setting saved.");
     });
     const clipSel = h("select", { "aria-label": "Clear clipboard after" },
       [[0, "Never"], [10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "60 seconds"], [120, "120 seconds"]]
         .map(([v, l]) => option(String(v), l, String(s.clipboardSeconds))));
     clipSel.addEventListener("change", async () => {
-      const candidate = cloneVault();
-      candidate.settings.clipboardSeconds = parseInt(clipSel.value, 10);
-      try { await saveVault(candidate); } catch { clipSel.value = String(session.vault.settings.clipboardSeconds); return; }
+      const seconds = parseInt(clipSel.value, 10);
+      try { await saveVault(c => { c.settings.clipboardSeconds = seconds; return c; }); } catch { if (session) clipSel.value = String(session.vault.settings.clipboardSeconds); return; }
       toast("Clipboard setting saved.");
     });
     const hideCheck = h("input", { type: "checkbox", "aria-label": "Lock when app is hidden" });
     hideCheck.checked = s.lockOnHide;
     hideCheck.addEventListener("change", async () => {
-      const candidate = cloneVault(); candidate.settings.lockOnHide = hideCheck.checked;
-      try { await saveVault(candidate); } catch { hideCheck.checked = session.vault.settings.lockOnHide; }
+      const lockOnHide = hideCheck.checked;
+      try { await saveVault(c => { c.settings.lockOnHide = lockOnHide; return c; }); } catch { if (session) hideCheck.checked = session.vault.settings.lockOnHide; }
     });
 
     // Change master password
-    const curPw = h("input", { type: "password", autocomplete: "current-password", "aria-label": "Current master password" });
-    const newPw = h("input", { type: "password", autocomplete: "new-password", "aria-label": "New master password" });
-    const newPw2 = h("input", { type: "password", autocomplete: "new-password", "aria-label": "Confirm new master password" });
+    const curPw = h("input", { type: "password", autocomplete: "off", "aria-label": "Current master password" });
+    const newPw = h("input", { type: "password", autocomplete: "off", "aria-label": "New master password" });
+    const newPw2 = h("input", { type: "password", autocomplete: "off", "aria-label": "Confirm new master password" });
     const pwErr = h("div", {});
     const changeBtn = h("button", { class: "btn primary", text: "Change master password" });
     changeBtn.addEventListener("click", async () => {
@@ -1118,14 +1567,30 @@
       if (newPw.value !== newPw2.value) return fail("New passwords do not match.");
       changeBtn.disabled = true; changeBtn.textContent = "Verifying and re-encrypting…";
       try {
-        await Core.decryptVault(envelope, curPw.value); // verifies current password
-        const result = await Core.encryptVault(session.vault, newPw.value, {});
-        persistEnvelope(result.envelope); // commit key/envelope only after write
-        session.key = result.key; session.salt = result.salt; session.iterations = result.iterations;
-        envelope = result.envelope;
+        const startSession = session;
+        // Serialized with every save: a save already in flight must land
+        // first, and no save may persist under the old key afterwards.
+        // Envelope is captured inside the queue, after queued saves land.
+        await enqueueVaultOp(async () => {
+          const startEnvelope = envelope;
+          if (session !== startSession)
+            throw new Error("Vault changed while changing the password; nothing was changed.");
+          assertStoredEnvelopeIs(startEnvelope);
+          await Core.decryptVault(startEnvelope, curPw.value); // verifies current password
+          if (session !== startSession || envelope !== startEnvelope)
+            throw new Error("Vault locked while changing the password; nothing was changed.");
+          const result = await Core.encryptVault(startSession.vault, newPw.value, {});
+          if (session !== startSession || envelope !== startEnvelope)
+            throw new Error("Vault locked while changing the password; nothing was changed.");
+          assertStoredEnvelopeIs(startEnvelope);
+          persistEnvelope(result.envelope); // commit key/envelope only after write
+          startSession.key = result.key; startSession.salt = result.salt;
+          startSession.iterations = result.iterations;
+          envelope = result.envelope;
+        });
         curPw.value = newPw.value = newPw2.value = "";
         toast("Master password changed. Export a fresh encrypted backup; old backups still use the old password.");
-      } catch (e) { fail(e.message); }
+      } catch (e) { if (!e || e.message !== "storage") fail(e.message); }
       changeBtn.disabled = false; changeBtn.textContent = "Change master password";
     });
 
@@ -1136,8 +1601,8 @@
         h("div", { class: "row-actions" }, [
           h("button", { class: "btn primary", text: "Export encrypted backup", onclick: async () => {
             try { await saveVault(); } catch { return; }
-            download("secureforge-backup-" + stamp() + ".secureforge.json", JSON.stringify(envelope, null, 2));
-            toast("Encrypted backup exported. Store it in at least two safe places."); } }),
+            if (await download("secureforge-backup-" + stamp() + ".secureforge.json", JSON.stringify(envelope, null, 2)))
+              toast("Encrypted backup exported. Store it in at least two safe places."); } }),
           loadUndoSnapshot() ? h("button", { class: "btn", text: "Undo last restore/import",
             onclick: () => undoLastRestore() }) : null,
           h("button", { class: "btn", text: "Restore encrypted backup", onclick: restoreIntoSession })
@@ -1183,7 +1648,7 @@
           h("button", { class: "btn danger", text: "Delete vault on this device", onclick: async () => {
             if (await confirmModal({ title: "Delete the vault?", danger: true, typed: "DELETE",
               body: "All " + session.vault.items.length + " item(s) stored on this device will be permanently deleted. This cannot be undone." })) {
-              try { localStorage.removeItem(STORE_KEY); } catch {}
+              if (!eraseStoredVault()) { toast("Could not delete the vault: device storage is unavailable. It has not been deleted.", true); return; }
               clearUndoSnapshot();
               envelope = null; lockApp("Vault deleted from this device.");
             } } })
@@ -1191,26 +1656,28 @@
       ]),
       h("div", { class: "box" }, [
         h("h3", { text: "About SecureForge" }),
-        h("p", { class: "muted", text: "SecureForge 1.0.3 · FORGE · by A.R.J. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
+        h("p", { class: "muted", text: "SecureForge 1.0.4 · FORGE · by A.R.J. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
         h("p", { class: "muted", text: "AES-256-GCM · PBKDF2-HMAC-SHA256 with 600,000 iterations · fresh random salt and IV · TOTP per RFC 6238." }),
         h("p", { class: "muted", text: "Proprietary A.R.J License. See GUIDE.md / the in-app Guide for complete instructions." }),
         h("p", { class: "muted" }, ["Project: ",
-          h("a", { href: "https://github.com/ARJ-CODEX/secureforge", target: "_blank",
-            rel: "noopener noreferrer", text: "github.com/ARJ-CODEX/secureforge" })])
+          externalLink("https://github.com/ARJ-CODEX/secureforge",
+            "github.com/ARJ-CODEX/secureforge")])
       ])
     ]));
   }
   async function restoreIntoSession() {
+    const startSession = session;
     try {
       const file = await pickFile(".json,application/json");
       if (!file) return;
       const text = await readFileText(file, Core.LIMITS.envelopeBytes);
-      let env; try { env = Core.validateEnvelope(JSON.parse(text)); }
+      let env; try { env = Core.parseEnvelopeText(text); }
       catch { toast("That file is not a valid SecureForge encrypted backup.", true); return; }
       const password = await promptPasswordModal("Restore encrypted backup",
         "Enter the master password that protects this backup.");
       if (!password) return;
       const result = await Core.decryptVault(env, password);
+      if (session !== startSession) { toast("Vault locked during restore; nothing was changed.", true); return; }
       const current = Core.summarizeItems(session.vault.items);
       const choice = await choiceModal({ title: "Restore preview",
         body: previewText(result.vault, env) + "\n" +
@@ -1223,72 +1690,106 @@
           { label: "Replace current vault", value: "replace", kind: "danger" }
         ] });
       if (!choice) return;
-      download("secureforge-auto-backup-before-restore-" + stamp() + ".secureforge.json",
-        JSON.stringify(envelope, null, 2));
-      const snapshotOk = saveUndoSnapshot("before restore (" + choice + ")");
+      if (session !== startSession) { toast("Vault locked during restore; nothing was changed.", true); return; }
+      // Capture the auto-backup inside the queue so it includes every
+      // save that had already been queued when restore began.
+      const backupText = await enqueueVaultOp(async () => JSON.stringify(envelope, null, 2));
+      if (!(await download("secureforge-auto-backup-before-restore-" + stamp() + ".secureforge.json",
+        backupText))) return;
+      if (session !== startSession) { toast("Vault locked during restore; nothing was changed.", true); return; }
+      let snapshotOk = false;
       if (choice === "replace") {
-        persistEnvelope(env);
-        envelope = env;
-        session = { vault: result.vault, key: result.key, salt: result.salt, iterations: result.iterations };
-        totpCache.clear(); renderSettings();
+        // Serialized with saves: an in-flight save must land first and can
+        // never persist its old envelope over the replaced vault.
+        await enqueueVaultOp(async () => {
+          if (session !== startSession)
+            throw new Error("Vault locked during restore; nothing was changed.");
+          assertStoredEnvelopeIs(envelope);
+          const priorUndoRaw = captureUndoRaw();
+          snapshotOk = saveUndoSnapshot("before restore (replace)");
+          try { persistEnvelope(env); }
+          catch (e) { restoreUndoRaw(priorUndoRaw); throw e; }
+          envelope = env;
+          session = { vault: result.vault, key: result.key, salt: result.salt, iterations: result.iterations };
+          totpCache.clear();
+        });
+        renderSettings();
         toast("Vault replaced from encrypted backup." + undoNote(snapshotOk), !snapshotOk);
         return;
       }
-      const candidate = cloneVault();
-      const merged = Core.mergeVaultItems(candidate.items, result.vault.items, Core.LIMITS.items);
-      candidate.items = merged.items;
-      try { await saveVault(candidate); } catch { return; }
+      let merged = null;
+      try { snapshotOk = await saveVault(c => {
+        merged = Core.mergeVaultItems(c.items, result.vault.items, Core.LIMITS.items);
+        c.items = merged.items; return c;
+      }, { snapshotLabel: "before restore (merge)" }); } catch { return; }
       renderSettings();
       toast("Merged " + result.vault.items.length + " item(s) from the encrypted backup: " +
         merged.added + " added, " + merged.updated + " updated to the newer version, " +
         merged.alreadyPresent + " already present" +
         (merged.skipped ? ", " + merged.skipped + " skipped (vault item limit or invalid)" : "") +
         "." + undoNote(snapshotOk), !snapshotOk);
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { if (!e || e.message !== "storage") toast(e.message, true); }
   }
   async function importPlain() {
+    const startSession = session;
     try {
       const file = await pickFile(".json,.csv,application/json,text/csv");
       if (!file) return;
       const text = await readFileText(file, Core.LIMITS.importBytes);
-      const items = Core.parsePlainImport(text);
+      const report = Core.parsePlainImportReport(text);
+      const items = report.items;
+      if (session !== startSession) { toast("Vault locked during import; nothing was changed.", true); return; }
       const sum = Core.summarizeItems(items);
       const room = Core.LIMITS.items - session.vault.items.length;
       if (!(await confirmModal({ title: "Import preview", okLabel: "Import items",
         body: "File: " + file.name + "\nItems found: " + sum.total + " (" + sum.logins +
           " logins, " + sum.totp + " with two-factor codes, " + sum.notes + " secure notes).\n" +
           "Current vault: " + session.vault.items.length + " item(s); room for " + room + " more." +
+          (report.skippedInvalid ? "\n" + report.skippedInvalid + " invalid row(s) in the file will be skipped and reported." : "") +
+          (report.droppedTotpSecrets ? "\n" + report.droppedTotpSecrets + " item(s) have an unreadable two-factor secret: the item will be imported without its code. Re-add the secret from the service afterwards." : "") +
+          "\nExact duplicates of items already in your vault (or repeated in the file) are skipped, not copied again." +
           (items.length > room ? "\nOnly the first " + room + " item(s) will fit; the rest will be skipped and reported." : "") +
           "\nImported items are validated, then encrypted into your vault. An encrypted auto-backup is downloaded first and undo is kept in Security. Delete the plain import file securely afterwards." }))) return;
-      download("secureforge-auto-backup-before-import-" + stamp() + ".secureforge.json",
-        JSON.stringify(envelope, null, 2));
-      const snapshotOk = saveUndoSnapshot("before plain import");
-      const candidate = cloneVault();
-      const seen = new Set(candidate.items.map(i => i.id));
-      let added = 0, skipped = 0;
-      for (const item of items) {
-        const copy = Core.normalizeItem({ ...item, id: undefined }, seen);
-        if (copy && candidate.items.length < Core.LIMITS.items) { candidate.items.push(copy); added++; }
-        else skipped++;
-      }
-      try { await saveVault(candidate); } catch { return; }
+      if (session !== startSession) { toast("Vault locked during import; nothing was changed.", true); return; }
+      const backupText = await enqueueVaultOp(async () => JSON.stringify(envelope, null, 2));
+      if (!(await download("secureforge-auto-backup-before-import-" + stamp() + ".secureforge.json",
+        backupText))) return;
+      if (session !== startSession) { toast("Vault locked during import; nothing was changed.", true); return; }
+      let snapshotOk = false;
+      let added = 0, skipped = 0, duplicates = 0;
+      try { snapshotOk = await saveVault(c => {
+        const seen = new Set(c.items.map(i => i.id));
+        const fingerprints = new Set(c.items.map(i => Core.itemFingerprint(i)));
+        for (const item of items) {
+          const copy = Core.normalizeItem({ ...item, id: undefined }, seen);
+          if (!copy) { skipped++; continue; }
+          const fp = Core.itemFingerprint(copy);
+          if (fingerprints.has(fp)) { duplicates++; continue; }
+          if (c.items.length < Core.LIMITS.items) { c.items.push(copy); fingerprints.add(fp); added++; }
+          else skipped++;
+        }
+        return c;
+      }, { snapshotLabel: "before plain import" }); } catch { return; }
       showView("vault");
-      toast("Imported " + added + " item(s)" + (skipped ? "; " + skipped + " skipped (vault item limit)" : "") + "." + undoNote(snapshotOk), !snapshotOk);
-    } catch (e) { toast(e.message, true); }
+      toast("Imported " + added + " item(s)" +
+        (duplicates ? "; " + duplicates + " exact duplicate(s) skipped" : "") +
+        (report.skippedInvalid ? "; " + report.skippedInvalid + " invalid row(s) skipped" : "") +
+        (report.droppedTotpSecrets ? "; " + report.droppedTotpSecrets + " unreadable two-factor secret(s) dropped (item imported without its code)" : "") +
+        (skipped ? "; " + skipped + " skipped (vault item limit)" : "") + "." + undoNote(snapshotOk), !snapshotOk);
+    } catch (e) { if (!e || e.message !== "storage") toast(e.message, true); }
   }
   async function plainExport(kind) {
     const ok = await confirmModal({ title: "Export readable secrets?", danger: true, typed: "EXPORT",
       okLabel: "Export plain " + kind.toUpperCase(),
       body: "This file will contain every password and TOTP secret in readable form. Store it encrypted, use it only to migrate, and delete it afterwards." });
     if (!ok) return;
-    if (kind === "json") {
-      download("secureforge-plain-export-" + stamp() + ".json",
-        JSON.stringify({ format: "secureforge-plain-export", version: 1, exportedAt: new Date().toISOString(),
-          items: session.vault.items }, null, 2));
-    } else {
-      download("secureforge-plain-export-" + stamp() + ".csv", Core.toCsv(session.vault.items), "text/csv");
-    }
-    toast("Plain export created. Protect and then delete that file.", true);
+    if (!session) { toast("Vault locked; nothing was exported.", true); return; }
+    const exported = kind === "json"
+      ? await download("secureforge-plain-export-" + stamp() + ".json",
+          JSON.stringify({ format: "secureforge-plain-export", version: 1, exportedAt: new Date().toISOString(),
+            items: session.vault.items }, null, 2))
+      : await download("secureforge-plain-export-" + stamp() + ".csv", Core.toCsv(session.vault.items), "text/csv");
+    if (exported) toast("Plain export created. Protect and then delete that file.", true);
   }
 
 
@@ -1334,10 +1835,9 @@
         keyErr.appendChild(h("div", { class: "error", role: "alert", text: result.reason }));
         keyInput.focus(); return;
       }
-      const candidate = cloneVault();
-      candidate.settings.license = { plan: "pro", status: "active-local",
+      const licenseState = { plan: "pro", status: "active-local",
         keyLast4: result.last4, keyFingerprint: result.fingerprint, activatedAt: Date.now() };
-      try { await saveVault(candidate); } catch { return; }
+      try { await saveVault(c => { c.settings.license = licenseState; return c; }); } catch { return; }
       keyInput.value = "";
       renderPro();
       toast("Pro license activated on this device.");
@@ -1354,9 +1854,9 @@
       removeBtn.addEventListener("click", async () => {
         if (!(await confirmModal({ title: "Remove Pro from this device?",
           body: "This device returns to the Free plan. Your vault and all items stay exactly as they are. You can activate your key again at any time." }))) return;
-        const candidate = cloneVault();
-        candidate.settings.license = Core.emptyLicenseState();
-        try { await saveVault(candidate); } catch { return; }
+        try { await saveVault(c => {
+          c.settings.license = Core.emptyLicenseState(); return c;
+        }); } catch { return; }
         renderPro(); toast("Pro removed from this device. Free plan is active.");
       });
       licenseChildren.push(h("div", { class: "row-actions" }, [removeBtn]));
@@ -1365,18 +1865,18 @@
 
     // Support / sponsor: placeholders only until A.R.J supplies real details.
     const sponsorBtn = cfg.sponsorUrl
-      ? h("a", { class: "btn primary", href: cfg.sponsorUrl, target: "_blank", rel: "noopener noreferrer", text: "Sponsor SecureForge" })
+      ? externalLink(cfg.sponsorUrl, "Sponsor SecureForge", "btn primary")
       : h("button", { class: "btn", text: "Sponsor link not configured yet", disabled: true,
           "aria-disabled": "true" });
     const cryptoBtn = cfg.cryptoGatewayUrl
-      ? h("a", { class: "btn primary", href: cfg.cryptoGatewayUrl, target: "_blank", rel: "noopener noreferrer", text: "Pay / sponsor with crypto" })
+      ? externalLink(cfg.cryptoGatewayUrl, "Pay / sponsor with crypto", "btn primary")
       : h("button", { class: "btn", text: "Crypto payment not configured yet", disabled: true,
           "aria-disabled": "true" });
     const supportBox = h("div", { class: "box" }, [
       h("h3", { text: "Support & sponsor" }),
       h("p", { class: "muted", text: "Questions or a bug to report? Use the project issues page; never post passwords, TOTP secrets, or vault backups there." }),
-      h("p", {}, [h("a", { href: "https://github.com/ARJ-CODEX/secureforge/issues",
-        target: "_blank", rel: "noopener noreferrer", text: "github.com/ARJ-CODEX/secureforge/issues" })]),
+      h("p", {}, [externalLink("https://github.com/ARJ-CODEX/secureforge/issues",
+        "github.com/ARJ-CODEX/secureforge/issues")]),
       h("p", { class: "muted", text: "A.R.J has not published sponsor or crypto payment details for SecureForge yet, so both options below are disabled placeholders. Do not send money or crypto to any address or link claiming to be SecureForge; real details will only ever be published in this app and in the repository above." }),
       h("div", { class: "row-actions" }, [sponsorBtn, cryptoBtn])
     ]);
@@ -1391,8 +1891,8 @@
     box.appendChild(h("h3", { text: "SecureForge User Guide" }));
     box.appendChild(h("p", { class: "muted" }, [
       "Installable encrypted vault for Android and Windows · FORGE · by A.R.J · ",
-      h("a", { href: "https://github.com/ARJ-CODEX/secureforge", target: "_blank",
-        rel: "noopener noreferrer", text: "github.com/ARJ-CODEX/secureforge" })]));
+      externalLink("https://github.com/ARJ-CODEX/secureforge",
+        "github.com/ARJ-CODEX/secureforge")]));
     for (const section of window.SecureForgeGuide || []) {
       box.appendChild(h("h3", { text: section.h }));
       for (const p of section.p || []) box.appendChild(h("p", { text: p }));
@@ -1406,7 +1906,7 @@
   }
 
   // ---------- PWA / install ----------
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  if (!isNative() && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
     window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
   }
   // If a binary icon is absent (for example in a text-only snapshot),
@@ -1417,20 +1917,44 @@
       t.dataset.fallback = "1"; t.src = "icon.svg";
     } else if (t && t.tagName === "IMG") t.style.visibility = "hidden";
   }, true);
+  // Remove any export CACHE copy stranded by an app kill during the
+  // post-share grace period; it may hold readable plain-export secrets.
+  (async () => {
+    try {
+      const plugins = window.Capacitor && window.Capacitor.Plugins;
+      if (!isNative() || !plugins || !plugins.Filesystem || !plugins.Filesystem.readdir) return;
+      const listing = await plugins.Filesystem.readdir({ path: "", directory: "CACHE" });
+      for (const f of (listing && listing.files) || []) {
+        const fname = typeof f === "string" ? f : f && f.name;
+        if (fname && /^secureforge-.*\.(json|csv|txt)$/.test(fname))
+          try { await plugins.Filesystem.deleteFile({ path: fname, directory: "CACHE" }); } catch {}
+      }
+    } catch { /* best effort; CACHE is app-private and OS-cleared */ }
+  })();
+  // The lock-screen project link is static HTML; wire it like the
+  // dynamic external links so it is not dead in the Android WebView.
+  $$("a[data-external-link]").forEach(a =>
+    a.addEventListener("click", externalClick(a.href)));
   renderLock();
 
 /* ---- Back law (2026-12-17) by A.R.J ----
-   Internal Back is immediate unless unsaved data or a running operation
-   would be lost. Back on the root screen (Android) and closing the desktop
-   window ask Stay/Exit first. The Android shell calls __arjBack(); the
-   desktop shell calls __arjRequestExit() and closes only if it resolves
-   true. */
+   Internal Back is immediate unless a form has unsaved changes. Back on
+   the root screen (Android) and closing the desktop window ask Stay/Exit
+   first, with a stronger warning when unsaved changes or a running
+   operation (vault queue, file picker, share sheet) would be lost. The
+   Android shell calls __arjBack(); the desktop shell calls
+   __arjRequestExit() and closes only if it resolves true. */
 (function () {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   var NAME = "SecureForge", RED_DOMINANT = false;
   var open = false, settle = null, backdropEl = null, lastFocus = null;
 
-  function warning() { try { return (sheetState && sheetState.dirty ? "This item has unsaved changes that will be lost if you exit." : null) || null; } catch (e) { return null; } }
+  function warning() { try {
+    if (sheetState && sheetState.dirty) return "This item has unsaved changes that will be lost if you exit.";
+    if (vaultOpsInFlight > 0 || pickingFile || sharingFile)
+      return "An operation is still running. Exiting now may interrupt it before it finishes.";
+    return null;
+  } catch (e) { return null; } }
   function flush() { try {  } catch (e) { /* best effort before exit */ } }
   function closeDialog(result) {
     if (!open) return;
@@ -1455,37 +1979,25 @@
     lastFocus = document.activeElement;
     return new Promise(function (resolve) {
       settle = resolve;
-      var gold = "#f5c542", red = "#e8102e";
       backdropEl = document.createElement("div");
       backdropEl.setAttribute("role", "alertdialog");
       backdropEl.setAttribute("aria-modal", "true");
       backdropEl.setAttribute("aria-label", title);
-      backdropEl.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;" +
-        "align-items:center;justify-content:center;padding:20px;box-sizing:border-box;" +
-        "background:rgba(0,0,0,.66);backdrop-filter:blur(3px)";
+      backdropEl.className = "arj-exit-backdrop";
       var panel = document.createElement("div");
-      panel.style.cssText = "max-width:420px;width:100%;box-sizing:border-box;border-radius:18px;" +
-        "padding:24px;color:#fff;font:inherit;border:1px solid " + gold + ";" +
-        "box-shadow:0 24px 60px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.25);" +
-        "background:" + (RED_DOMINANT
-          ? "linear-gradient(150deg,#5c0a12 0%,#a30d20 34%,#160507 72%,#0b0b0f 100%)"
-          : "linear-gradient(150deg,#26262e 0%,#0b0b0f 55%,#1a0508 100%)");
+      panel.className = "arj-exit-panel" + (RED_DOMINANT ? " arj-exit-red" : "");
       var h = document.createElement("h2");
       h.textContent = title;
-      h.style.cssText = "margin:0 0 10px;font-size:1.35rem;line-height:1.25;color:" + gold;
+      h.className = "arj-exit-title";
       var p = document.createElement("p");
       p.textContent = body;
-      p.style.cssText = "margin:0 0 20px;line-height:1.55;font-size:1rem";
+      p.className = "arj-exit-body";
       var row = document.createElement("div");
-      row.style.cssText = "display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end";
+      row.className = "arj-exit-row";
       function button(label, primary) {
         var b = document.createElement("button");
         b.type = "button"; b.textContent = label;
-        b.style.cssText = "min-height:48px;padding:12px 26px;border-radius:999px;cursor:pointer;" +
-          "font:inherit;font-weight:700;font-size:1rem;" +
-          (primary
-            ? "border:1px solid " + gold + ";color:#fff;background:linear-gradient(180deg,#ff3350," + red + " 55%,#8f0a1d);box-shadow:0 8px 22px rgba(232,16,46,.45),inset 0 1px 0 rgba(255,255,255,.5)"
-            : "border:1px solid " + gold + ";color:" + gold + ";background:linear-gradient(180deg,#2c2c34,#0b0b0f);box-shadow:inset 0 1px 0 rgba(255,255,255,.25)");
+        b.className = "arj-exit-btn " + (primary ? "arj-exit-primary" : "arj-exit-stay");
         return b;
       }
       var stay = button(stayLabel, false), exit = button(exitLabel, true);
@@ -1527,6 +2039,13 @@
     showExit();
     return true;
   };
+  // Wire the Android hardware Back button through Capacitor when present;
+  // defining __arjBack alone does nothing in the native shell.
+  try {
+    var capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (capApp && capApp.addListener)
+      capApp.addListener("backButton", function () { window.__arjBack(); });
+  } catch (e) { /* web/desktop shells use their own Back/close paths */ }
 })();
 
 })();

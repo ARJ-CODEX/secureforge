@@ -56,10 +56,9 @@ test("stress: hostile oversized imports are capped or rejected", () => {
     title: "<script>alert(" + i + ")</script>", url: "javascript:alert(1)",
     password: "x".repeat(5000), notes: "y".repeat(50000) })) });
   if (new TextEncoder().encode(hostile).length <= Core.LIMITS.importBytes) {
-    const items = Core.parsePlainImport(hostile);
-    assert.ok(items.length <= 200);
-    assert.ok(items.every(i => i.url === "" && i.password.length <= Core.LIMITS.password &&
-      i.notes.length <= Core.LIMITS.notes));
+    // Round-7: over-long fields are refused plainly, never truncated
+    // into wrong credentials.
+    assert.throws(() => Core.parsePlainImport(hostile), /longer than/);
   }
   assert.throws(() => Core.parsePlainImport("x".repeat(Core.LIMITS.importBytes + 1)), /too large/);
 });

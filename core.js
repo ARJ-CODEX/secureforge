@@ -9,7 +9,7 @@
   const KDF_ITERATIONS = 600000; // OWASP PBKDF2-HMAC-SHA256 recommendation.
   const TYPES = ["login", "totp", "note"];
   const CATEGORIES = ["Personal", "Work", "Finance", "Social", "Email", "Shopping", "Other"];
-  const WORDS = ("amber anchor arrow atlas autumn beacon birch blaze breeze bridge bronze canyon cedar cipher cliff cobalt comet copper coral cosmic crimson crystal dagger dawn delta desert diamond drift ember emerald falcon fern flame flint forest forge frost garnet glacier granite harbor harvest hazel horizon indigo iron ivory jasper jet lagoon lantern lava lilac lunar magnet marble meadow meteor mist moon mosaic moss nebula nickel oak obsidian ocean olive onyx opal orbit pearl pebble pine prism quartz quiver rain raven ridge river ruby sable sapphire scarlet shadow shield shore silver slate solar spark stone storm summit talon thunder tide timber topaz trail umber vale velvet violet vortex walnut willow winter zephyr zinc").split(" ");
+  const WORDS = ("amber anchor arrow atlas autumn beacon birch blaze breeze bridge bronze canyon cedar cipher cliff cobalt comet copper coral cosmic crimson crystal dagger dawn delta desert diamond drift ember emerald falcon fern flame flint forest forge frost garnet glacier granite harbor harvest hazel horizon indigo iron ivory jasper jet lagoon lantern lava lilac lunar magnet marble meadow meteor mist moon mosaic moss nebula nickel oak obsidian ocean olive onyx opal orbit pearl pebble pine prism quartz quiver rain raven ridge river ruby sable sapphire scarlet shadow shield shore silver slate solar spark stone storm summit talon thunder tide timber topaz trail umber vale velvet violet vortex walnut willow winter zephyr zinc acorn bamboo cactus dune fjord geyser hammock island jungle kettle mango nectar orchard quarry saddle tundra valley").split(" ");
 
   const enc = new TextEncoder(), dec = new TextDecoder();
   function subtle() {
@@ -36,28 +36,91 @@
     return "id-" + b64(randomBytes(16)).replace(/[^A-Za-z0-9]/g, "").slice(0, 22);
   }
   function str(v, max) { return typeof v === "string" ? v.slice(0, max) : ""; }
+  // TOTP parameters arrive in several spellings from other managers
+  // ("SHA256", "sha_512", digits/period as strings in JSON or CSV).
+  // Normalize the aliases, and report a present-but-unsupported value
+  // as invalid instead of silently substituting SHA-1/6/30, which
+  // would generate wrong codes the user only discovers at login.
+  // Absent (undefined/null/empty) keeps the documented defaults.
+  function totpParams(raw) {
+    const absent = v => v === undefined || v === null ||
+      (typeof v === "string" && !v.trim());
+    const intOf = v => {
+      if (typeof v === "number") return Number.isInteger(v) ? v : NaN;
+      if (typeof v === "string" && /^[+-]?\d+$/.test(v.trim()))
+        return parseInt(v.trim(), 10);
+      return NaN;
+    };
+    let digits = 6, period = 30, algorithm = "SHA-1";
+    if (!absent(raw.digits)) {
+      digits = intOf(raw.digits);
+      if (![6, 7, 8].includes(digits)) return null;
+    }
+    if (!absent(raw.period)) {
+      period = intOf(raw.period);
+      if (!Number.isInteger(period) || period < 10 || period > 120) return null;
+    }
+    if (!absent(raw.algorithm)) {
+      if (typeof raw.algorithm !== "string") return null;
+      const alias = raw.algorithm.trim().toUpperCase().replace(/[-_ ]+/g, "");
+      if (alias === "SHA1") algorithm = "SHA-1";
+      else if (alias === "SHA256") algorithm = "SHA-256";
+      else if (alias === "SHA512") algorithm = "SHA-512";
+      else return null;
+    }
+    return { digits, period, algorithm };
+  }
   function safeUrl(v) {
     const s = str(v, LIMITS.url).trim(); if (!s) return "";
     try { const u = new URL(s); return (u.protocol === "https:" || u.protocol === "http:") && u.hostname && !u.username && !u.password ? u.href : ""; }
     catch { return ""; }
   }
-  function normalizeItem(raw, seen) {
+  // stats (import only) counts TOTP secrets that had to be dropped as
+  // unreadable, so the import report can say so instead of silently
+  // keeping a login whose two-factor code vanished.
+  function normalizeItem(raw, seen, stats) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const title = str(raw.title || raw.name, LIMITS.title).trim(); if (!title) return null;
     let id = str(raw.id, 80).trim(); if (!id || (seen && seen.has(id))) id = uid(); if (seen) seen.add(id);
-    const type = TYPES.includes(raw.type) ? raw.type : (raw.totpSecret || raw.secret ? "totp" : (raw.password || raw.username ? "login" : "note"));
+    // A login carrying its own two-factor secret is a login, not a
+    // TOTP-only item: credentials decide first.
+    const type = TYPES.includes(raw.type) ? raw.type
+      : (raw.password || raw.username ? "login" : (raw.totpSecret || raw.secret ? "totp" : "note"));
+    let totpSecret = str(raw.totpSecret || raw.secret, LIMITS.secret).replace(/[\s-]+/g, "").toUpperCase();
+    if (totpSecret) {
+      try { base32Decode(totpSecret); }
+      catch {
+        // Never store a secret that can never produce a code: a TOTP-only
+        // item is skipped on import; a login keeps its credentials and
+        // drops only the unreadable code.
+        if (type === "totp") return null;
+        if (stats) stats.droppedTotpSecrets = (stats.droppedTotpSecrets || 0) + 1;
+        totpSecret = "";
+      }
+    }
     const now = Date.now();
     const ts = (v, d) => Number.isFinite(v) && v > 0 && v < 4102444800000 ? Math.floor(v) : d;
+    // Fields the item type does not show are never retained: switching a
+    // login to a note (or a TOTP item) in the editor must not keep the
+    // hidden password/secret stored and exported invisibly. A login may
+    // still carry its own two-factor secret.
+    const keepLogin = type === "login";
+    const keepTotp = type === "login" || type === "totp";
+    // Unsupported TOTP parameters on an item that carries a secret
+    // reject the item (import counts and reports it as invalid)
+    // rather than silently producing wrong codes. Items without a
+    // secret keep the defaults; their parameters are never used.
+    const params = totpParams(raw);
+    if (keepTotp && totpSecret && !params) return null;
+    const { digits, period, algorithm } = params || { digits: 6, period: 30, algorithm: "SHA-1" };
     return {
       id, type, title,
-      username: str(raw.username, LIMITS.username),
-      password: str(raw.password, LIMITS.password),
-      url: safeUrl(raw.url || raw.uri),
-      totpSecret: str(raw.totpSecret || raw.secret, LIMITS.secret).replace(/[\s-]+/g, "").toUpperCase(),
-      totpIssuer: str(raw.totpIssuer || raw.issuer, 120),
-      digits: [6, 7, 8].includes(raw.digits) ? raw.digits : 6,
-      period: Number.isInteger(raw.period) && raw.period >= 10 && raw.period <= 120 ? raw.period : 30,
-      algorithm: ["SHA-1", "SHA-256", "SHA-512"].includes(raw.algorithm) ? raw.algorithm : "SHA-1",
+      username: keepLogin ? str(raw.username, LIMITS.username) : "",
+      password: keepLogin ? str(raw.password, LIMITS.password) : "",
+      url: keepLogin ? safeUrl(raw.url || raw.uri) : "",
+      totpSecret: keepTotp ? totpSecret : "",
+      totpIssuer: keepTotp ? str(raw.totpIssuer || raw.issuer, 120) : "",
+      digits, period, algorithm,
       notes: str(raw.notes, LIMITS.notes),
       category: str(raw.category, LIMITS.category).trim() || "Other",
       favorite: raw.favorite === true,
@@ -170,6 +233,12 @@
   }
   function emptyVault() { return { version: 1, items: [], settings: defaultSettings() }; }
 
+  // Encrypted backups saved by editors that prepend a UTF-8 BOM must
+  // still restore: JSON.parse rejects a leading BOM.
+  function parseEnvelopeText(text) {
+    if (typeof text !== "string") throw new Error("Backup file is not text.");
+    return validateEnvelope(JSON.parse(text.replace(/^\uFEFF/, "")));
+  }
   function validateEnvelope(env) {
     if (!env || typeof env !== "object" || Array.isArray(env)) throw new Error("Backup file is not a SecureForge vault.");
     if (env.format !== "secureforge-vault" || ![1, 2].includes(env.version)) throw new Error("Unsupported vault format or version.");
@@ -276,7 +345,7 @@
     return shuffle(out).slice(0, length).join("");
   }
   function generatePassphrase(words, separator, capitalize, addNumber) {
-    const n = Math.min(12, Math.max(3, Number.isInteger(words) ? words : 5));
+    const n = Math.min(12, Math.max(3, Number.isInteger(words) ? words : 12));
     const parts = [];
     for (let i = 0; i < n; i++) { let w = WORDS[randomInt(WORDS.length)]; if (capitalize) w = w[0].toUpperCase() + w.slice(1); parts.push(w); }
     let phrase = parts.join(separator || "-");
@@ -313,20 +382,32 @@
     // Word passphrases: score per word, not per character. Words from the
     // built-in generator list carry exactly log2(128) = 7 bits each; other
     // words are credited ~12 bits (a large dictionary), plus a little for
-    // capitalization, digits, and symbols.
-    const words = password.split(/[\s\-_]+/).filter(Boolean);
+    // digits. Every separator the generator offers (-, _, ., space) must
+    // split here, or a dot-separated phrase falls through to the
+    // per-character estimate and reads as hundreds of bits. Deterministic
+    // Title Case capitalization earns no credit: the generator capitalizes
+    // every word, so it adds no unpredictability.
+    const words = password.split(/[\s\-_.]+/).filter(Boolean);
     const wordTokens = words.filter(w => /^[\p{L}]+[0-9]*$/u.test(w));
     if (wordTokens.length >= 3 && wordTokens.length >= words.length - 1) {
       let phraseBits = 0;
+      const seenWords = new Map();
       for (const w of words) {
         if (/^[0-9]+$/.test(w)) { phraseBits += w.length * Math.log2(10); continue; }
         const bare = w.replace(/[0-9]+$/, "").toLowerCase();
-        phraseBits += WORDS.includes(bare) ? 7 : 12;
-        if (/^[A-Z]/.test(w)) phraseBits += 1;
+        // Distinct words keep the per-word credit even if one happens to
+        // be a common password word, because the other random words still
+        // have to be guessed. A first repeat earns partial credit (random
+        // generation repeats words by chance and the draw is still
+        // unpredictable), further repeats almost nothing, so a phrase
+        // repeating one chosen word stays weak.
+        const seen = seenWords.get(bare) || 0;
+        phraseBits += seen === 0 ? (WORDS.includes(bare) ? 7 : 12) : seen === 1 ? 4 : 1;
+        seenWords.set(bare, seen + 1);
         const digits = w.match(/[0-9]+$/);
         if (digits) phraseBits += digits[0].length * Math.log2(10);
       }
-      bits = Math.min(bits, phraseBits + 2);
+      return Math.max(0, Math.round(Math.min(bits, phraseBits + 2)));
     }
 
     // Low character variety.
@@ -436,8 +517,15 @@
     const algoRaw = (u.searchParams.get("algorithm") || "SHA1").toUpperCase().replace("-", "");
     if (!["SHA1", "SHA256", "SHA512"].includes(algoRaw))
       throw new Error("Setup link uses an unsupported TOTP algorithm.");
-    const digits = parseInt(u.searchParams.get("digits") || "6", 10);
-    const period = parseInt(u.searchParams.get("period") || "30", 10);
+    // Strict numeric: parseInt would silently read "6abc" as 6 and
+    // "30.5" as 30, generating codes with parameters the service
+    // never issued. The whole value must be digits.
+    const strictInt = (raw, fallback) => {
+      if (raw === null || raw.trim() === "") return fallback;
+      return /^\d+$/.test(raw.trim()) ? parseInt(raw.trim(), 10) : NaN;
+    };
+    const digits = strictInt(u.searchParams.get("digits"), 6);
+    const period = strictInt(u.searchParams.get("period"), 30);
     if (![6, 7, 8].includes(digits)) throw new Error("Setup link uses an unsupported digit count.");
     if (!Number.isInteger(period) || period < 10 || period > 120)
       throw new Error("Setup link uses an unsupported code period.");
@@ -463,15 +551,31 @@
     row.push(field); if (row.some(c => c.trim())) rows.push(row);
     return rows;
   }
-  function parsePlainImport(text) {
+  // Reverse csvEscape's formula guard: a leading apostrophe before an
+  // optional-whitespace formula character was added by export and must
+  // not accumulate on every round-trip. A genuine leading apostrophe
+  // before other text is kept. This is only applied to SecureForge's
+  // own CSV format (exact export header): in a third-party CSV the
+  // same leading apostrophe is part of the real password ("'=secret"
+  // from another manager) and stripping it would silently corrupt the
+  // credential, so external files are imported byte-for-byte.
+  const OWN_CSV_HEADER = "title,type,username,password,url,totpsecret,totpissuer,digits,period,algorithm,category,favorite,notes";
+  function csvUnescape(v) {
+    return typeof v === "string" && /^'+\s*[=+\-@]/.test(v) ? v.slice(1) : v;
+  }
+  function parsePlainImportReport(text) {
     if (typeof text !== "string" || !text.trim()) throw new Error("Import file is empty.");
     if (enc.encode(text).length > LIMITS.importBytes) throw new Error("Import file is too large (5 MB limit).");
     const trimmed = text.replace(/^\uFEFF/, "").trim();
     let rawItems = null;
+    let droppedTotpSecrets = 0; // unreadable secrets dropped, reported below
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
       let data; try { data = JSON.parse(trimmed); } catch { throw new Error("Import file is not valid JSON."); }
-      if (Array.isArray(data)) rawItems = data;
-      else if (Array.isArray(data.items)) rawItems = data.items.map(it => {
+      // Bare-array and {items} exports share one mapping: the common
+      // shape nests credentials under it.login in both, and mapping
+      // only {items} silently imported bare-array logins with no
+      // username/password (and never counted their dropped TOTP).
+      const mapCommonExport = list => list.map(it => {
         // Accept a common vault-export shape as well as the SecureForge shape.
         if (it && typeof it === "object" && it.login && typeof it.login === "object") {
           const base = { title: it.name, type: "login", username: it.login.username, password: it.login.password,
@@ -482,12 +586,14 @@
             try { const otp = parseOtpauth(it.login.totp);
               base.totpSecret = otp.totpSecret; base.totpIssuer = otp.totpIssuer;
               base.digits = otp.digits; base.period = otp.period; base.algorithm = otp.algorithm;
-            } catch { /* keep the login; an unreadable setup link drops only the code */ }
+            } catch { droppedTotpSecrets++; /* keep the login; an unreadable setup link drops only the code, and the report counts it */ }
           }
           return base;
         }
         return it;
       });
+      if (Array.isArray(data)) rawItems = mapCommonExport(data);
+      else if (Array.isArray(data.items)) rawItems = mapCommonExport(data.items);
       else throw new Error("JSON import must contain an items array.");
     } else {
       const rows = parseCsv(text.replace(/^\uFEFF/, ""));
@@ -497,28 +603,82 @@
       const col = { title: idx(["title", "name", "account"]), username: idx(["username", "user", "login", "email"]),
         password: idx(["password", "pass"]), url: idx(["url", "uri", "website", "site"]),
         notes: idx(["notes", "note", "comments"]), category: idx(["category", "folder", "group"]),
-        totpSecret: idx(["totp", "totpsecret", "totp secret", "secret", "otp"]) };
+        totpSecret: idx(["totp", "totpsecret", "totp secret", "secret", "otp"]),
+        type: idx(["type"]), favorite: idx(["favorite", "favourite"]),
+        totpIssuer: idx(["totpissuer", "issuer"]), digits: idx(["digits"]),
+        period: idx(["period"]), algorithm: idx(["algorithm"]) };
       if (col.title < 0) throw new Error("CSV import needs a title or name column.");
-      rawItems = rows.slice(1).map(r => ({ title: r[col.title], username: col.username >= 0 ? r[col.username] : "",
-        password: col.password >= 0 ? r[col.password] : "", url: col.url >= 0 ? r[col.url] : "",
-        notes: col.notes >= 0 ? r[col.notes] : "", category: col.category >= 0 ? r[col.category] : "Other",
-        totpSecret: col.totpSecret >= 0 ? r[col.totpSecret] : "" }));
+      const ownCsv = head.join(",") === OWN_CSV_HEADER;
+      rawItems = rows.slice(1).map(r0 => { const r = ownCsv ? r0.map(csvUnescape) : r0;
+        // Ragged rows (missing trailing cells) read as empty, never throw.
+        const cell = i => (i >= 0 && typeof r[i] === "string" ? r[i] : "");
+        return ({ title: cell(col.title), username: cell(col.username),
+        password: cell(col.password), url: cell(col.url),
+        notes: cell(col.notes), category: cell(col.category) || "Other",
+        totpSecret: cell(col.totpSecret),
+        type: col.type >= 0 ? cell(col.type).trim().toLowerCase() : undefined,
+        favorite: col.favorite >= 0 && /^(true|1|yes)$/i.test(cell(col.favorite).trim()),
+        totpIssuer: cell(col.totpIssuer),
+        // Keep the raw cell text: parseInt would silently read
+        // "8abc" as 8. normalizeItem validates the whole value.
+        digits: col.digits >= 0 ? cell(col.digits).trim() : undefined,
+        period: col.period >= 0 ? cell(col.period).trim() : undefined,
+        algorithm: col.algorithm >= 0 ? cell(col.algorithm).trim() : undefined }); });
     }
     if (!Array.isArray(rawItems) || rawItems.length > LIMITS.items) throw new Error("Import contains too many items.");
+    // Over-long fields are refused plainly, never silently truncated:
+    // a password sliced to the limit imports as a wrong credential the
+    // user only discovers at the login prompt. Nothing is imported
+    // when this throws, so the file can be fixed and retried whole.
+    const fieldLimits = [["title", LIMITS.title], ["name", LIMITS.title],
+      ["username", LIMITS.username], ["password", LIMITS.password],
+      ["url", LIMITS.url], ["uri", LIMITS.url], ["notes", LIMITS.notes],
+      ["category", LIMITS.category], ["totpSecret", LIMITS.secret],
+      ["secret", LIMITS.secret], ["totpIssuer", 120], ["issuer", 120], ["id", 80]];
+    rawItems.forEach((r, i) => {
+      if (!r || typeof r !== "object") return;
+      for (const [field, max] of fieldLimits) {
+        const v = r[field];
+        if (typeof v !== "string") continue;
+        if (v.length > max)
+          throw new Error("Import item " + (i + 1) + " has a " + field + " longer than " +
+            max + " characters; nothing was imported. Shorten it in the file and try again.");
+      }
+    });
     const seen = new Set(), items = [];
-    for (const r of rawItems) { const it = normalizeItem(r, seen); if (it) items.push(it); }
+    let skippedInvalid = 0;
+    const stats = { droppedTotpSecrets };
+    for (const r of rawItems) {
+      const it = normalizeItem(r, seen, stats);
+      if (it) items.push(it); else skippedInvalid++;
+    }
     if (!items.length) throw new Error("No valid items were found in the import file.");
-    return items;
+    return { items, skippedInvalid, totalRows: rawItems.length,
+      droppedTotpSecrets: stats.droppedTotpSecrets };
+  }
+  function parsePlainImport(text) { return parsePlainImportReport(text).items; }
+  // Exact-content identity for import de-duplication: every user-visible
+  // field, excluding id and timestamps. Importing the same file twice
+  // must not silently double the vault.
+  function itemFingerprint(item) {
+    return JSON.stringify([item.type, item.title, item.username, item.password,
+      item.url, item.totpSecret, item.totpIssuer, item.digits, item.period,
+      item.algorithm, item.category, item.favorite, item.notes]);
   }
   function csvEscape(v) {
     let s = String(v == null ? "" : v);
     // Neutralize spreadsheet formula injection in readable exports.
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    // Leading whitespace is included: some spreadsheet parsers trim it
+    // before deciding a cell is a formula (OWASP CSV-injection guidance).
+    // Also guard a genuine leading apostrophe before a formula char
+    // ("'@Home2024"): export adds one more apostrophe so import's
+    // csvUnescape removes only the guard and the real value round-trips.
+    if (/^'*\s*[=+\-@]/.test(s)) s = "'" + s;
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
   function toCsv(items) {
-    const head = "title,type,username,password,url,totpSecret,category,favorite,notes";
-    const lines = items.map(it => [it.title, it.type, it.username, it.password, it.url, it.totpSecret, it.category, it.favorite ? "true" : "false", it.notes].map(csvEscape).join(","));
+    const head = "title,type,username,password,url,totpSecret,totpIssuer,digits,period,algorithm,category,favorite,notes";
+    const lines = items.map(it => [it.title, it.type, it.username, it.password, it.url, it.totpSecret, it.totpIssuer, it.digits, it.period, it.algorithm, it.category, it.favorite ? "true" : "false", it.notes].map(csvEscape).join(","));
     return [head].concat(lines).join("\r\n") + "\r\n";
   }
   function searchItems(items, query, filter) {
@@ -597,10 +757,10 @@
     return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
   }
   const api = { LIMITS, KDF_ITERATIONS, TYPES, CATEGORIES, WORDS, b64, unb64, uid, safeUrl,
-    normalizeItem, normalizeVault, normalizeSettings, emptyVault, validateEnvelope,
+    normalizeItem, normalizeVault, normalizeSettings, emptyVault, validateEnvelope, parseEnvelopeText,
     deriveKey, encryptVault, decryptVault, randomInt, generatePassword, generatePassphrase,
     entropyBits, strengthLabel, base32Decode, totpCode, parseOtpauth,
-    parsePlainImport, parseCsv, toCsv, searchItems, sortItems, mergeVaultItems, summarizeItems, localDateStamp,
+    parsePlainImport, parsePlainImportReport, itemFingerprint, parseCsv, csvUnescape, toCsv, searchItems, sortItems, mergeVaultItems, summarizeItems, localDateStamp,
     SUPPORT_CONFIG, PRO_FEATURES, formatLicenseKey, validateLicenseKey,
     emptyLicenseState, normalizeLicenseState, entitlementsFor };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

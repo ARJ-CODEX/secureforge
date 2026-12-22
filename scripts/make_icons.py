@@ -140,7 +140,24 @@ def main():
     master = draw_icon(1024)
     master.save(os.path.join(ROOT, "docs", "icon-master-1024.png"))
     save(master, "icon-512.png", 512)
-    save(master, "icon-maskable-512.png", 512)  # same safe-zone framing
+    # Maskable must be opaque full-bleed (every pixel alpha 255) with the
+    # framed mark inside the safe zone: composite the transparent master
+    # over a glossy-black gradient instead of saving the same bytes.
+    maskable = Image.new("RGBA", (512, 512), (0, 0, 0, 255))
+    md = ImageDraw.Draw(maskable)
+    for y in range(512):
+        md.line([(0, y), (512, y)], fill=lerp(BLACK_TOP, BLACK_BOT, y / 512))
+    fg = resized(master, 512)
+    maskable.paste(fg, (0, 0), fg)
+    maskable.convert("RGB").convert("RGBA").save(os.path.join(ROOT, "icon-maskable-512.png"))
+    print("icon-maskable-512.png 512 (opaque full-bleed)")
+    # Adaptive-icon foreground: the complete framed mark scaled into the
+    # 66/108dp safe zone so no launcher mask can crop it.
+    fg_canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+    fg_small = resized(master, 320)
+    fg_canvas.paste(fg_small, (96, 96), fg_small)
+    fg_canvas.save(os.path.join(ROOT, "icon-foreground-512.png"))
+    print("icon-foreground-512.png 512 (adaptive safe zone)")
     save(master, "icon-192.png", 192)
     save(master, "apple-touch-icon.png", 180)
     os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)

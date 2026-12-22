@@ -19,7 +19,7 @@ Mainstream password managers set user expectations: encrypted vault with strong 
 
 - Web Crypto has no Argon2id; PBKDF2 at OWASP parameters is the standards-based choice in this runtime. Unlock takes a noticeable fraction of a second by design.
 - Clipboard clearing is best-effort: browsers/WebViews may deny clipboard reads; SecureForge verifies content when readable and otherwise clears only while focused.
-- Android release signing and Windows code signing require owner keys/certificates that are never stored in the repository; CI builds unsigned/debug artifacts until signing secrets are configured. Unsigned Windows builds may show SmartScreen prompts.
+- Android release signing and Windows code signing require owner keys/certificates that are never stored in the repository; CI builds debug artifacts (the Android debug APK is signed with the standard Android debug key, not the A.R.J release key; Windows builds are unsigned) until signing secrets are configured. Unsigned Windows builds may show SmartScreen prompts.
 - Local storage inside the app is removed on uninstall; encrypted backups are the recovery path.
 - No biometric unlock in 1.0.0 (platform keystore integration is a future enhancement); the master password is the single factor.
 

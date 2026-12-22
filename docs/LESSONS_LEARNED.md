@@ -63,7 +63,7 @@ Recorded during the 1.0.0 build for reuse in later FORGE apps.
 
 ## Back law (2026-12-17)
 
-- Root-exit prompt was missing: Android Back / desktop close exited silently. The shipped Android shell is the manual WebView shell in `native-build/build-android-shells.py`, not Capacitor, so Capacitor `backButton` listeners never fire in the APK; the shell now delegates Back to `window.__arjBack()` and the web layer asks Stay/Exit at root, with stronger wording for unsaved data or running operations. Desktop close asks through `window.__arjRequestExit()`.
+- Root-exit prompt was missing: Android Back / desktop close exited silently. (Corrected: an earlier version of this note described a manual WebView shell; that is obsolete.) The shipped Android shell is Capacitor, and `app.js` wires the Capacitor App `backButton` listener to `window.__arjBack()`; the web layer asks Stay/Exit at root, with stronger wording for unsaved data or running operations. Desktop close asks through `window.__arjRequestExit()`.
 - Lesson: verify which native shell actually ships before trusting framework back handlers; test root Back, dirty-form Back, and window close on a real device/desktop before release.
 
 ## Permanent-test audit 2026-12-17 (group A, Android early)

@@ -5,11 +5,11 @@ SecureForge is an installable encrypted vault for **Android** and **Windows**, p
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.3 (2026-12-18)
+**Current version:** 1.0.4 (2026-12-22)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.3`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.4`)
 
-Version 1.0.3 is a native Android release by A.R.J. Download `SecureForge-1.0.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.0.4 is a native Android release by A.R.J. Download `SecureForge-1.0.4-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release. This download section names only that Android APK: the Windows installer/portable described below are build outputs of this repository and are a download only when a Windows file is actually listed among that release's assets — check the asset list on the release page and do not download Windows builds from anywhere else.
 
 ### Verify before installing
 
@@ -37,7 +37,7 @@ Your vault is stored locally inside the installed app on each device. Moving to 
 
 ## Creating your vault
 
-On first launch, choose a long master password (at least 12 characters; a passphrase of several words is a good choice), type it again, and acknowledge that there is no recovery. **Show** buttons let you check your typing, and the form tells you as soon as the two entries match. SecureForge derives a 256-bit AES-GCM key from it with PBKDF2-HMAC-SHA256 at 600,000 iterations and a random 32-byte salt.
+On first launch, choose a long master password (at least 12 characters; 12 generated words, or another password of at least 80 bits), type it again, and acknowledge that there is no recovery. **Show** buttons let you check your typing, and the form tells you as soon as the two entries match. SecureForge derives a 256-bit AES-GCM key from it with PBKDF2-HMAC-SHA256 at 600,000 iterations and a random 32-byte salt.
 
 **There is no password reset.** If you forget the master password, the vault cannot be recovered — by design. Store an encrypted backup and keep the master password somewhere safe.
 
@@ -59,11 +59,11 @@ Navigation: every sheet has a **Close** button and a **Back** action; **Escape**
 
 ## Password generator
 
-The **Generator** creates random passwords (8–128 characters, with character-class and ambiguous-character options) or word passphrases, using cryptographically secure randomness with no modulo bias. The strength meter estimates entropy in bits and discounts guessable patterns (common words and leetspeak, keyboard walks, sequences, and repeats); word passphrases are scored per word. Aim for at least 80 bits for important accounts and far more for the master password. **Use in new login** starts an item with the generated password filled in.
+The **Generator** creates random passwords (8–128 characters, with character-class and ambiguous-character options) or word passphrases, using cryptographically secure randomness with no modulo bias. The strength meter estimates entropy in bits and discounts guessable patterns (common words and leetspeak, keyboard walks, sequences, and repeats); word passphrases are scored per word. Each generated word adds 7 bits, so the 12-word default with its appended number carries about 91 bits. Aim for at least 80 bits for important accounts and at least that much for the master password. **Use in new login** starts an item with the generated password filled in.
 
 ## Locking and auto-lock
 
-Use the **Lock** button whenever you step away. Auto-lock locks the vault after the idle time chosen in **Security** (1–60 minutes, or never — not recommended), and optionally as soon as the app is hidden or backgrounded. Scrolling and reading count as activity, the countdown badge warns during the final 30 seconds, and changing the vault in another tab locks this tab instead of letting it overwrite the newer vault. A countdown badge shows the remaining time. Locking discards the encryption key and decrypted items from memory and clears the screen.
+Use the **Lock** button whenever you step away. Auto-lock locks the vault after the idle time chosen in **Security** (1–60 minutes, or never — not recommended), and optionally as soon as the app is hidden or backgrounded. Scrolling and reading count as activity, the countdown badge warns during the final 30 seconds, and changing the vault in another tab locks this tab instead of letting it overwrite the newer vault. A countdown badge shows the remaining time. Locking discards the encryption key and decrypted items from memory and clears the screen. If the editor has unsaved changes when auto-lock or lock-on-hide fires, those changes are discarded for security and the lock message says so plainly; save before stepping away.
 
 ## Backup and restore (encrypted)
 
@@ -89,7 +89,7 @@ Use the **Lock** button whenever you step away. Auto-lock locks the vault after 
 - The vault at rest is ciphertext only. An unlocked device, malware, or a weak master password can still compromise it — keep your device locked and updated.
 - If device storage is full, SecureForge refuses the change and keeps the previous vault rather than reporting a save that did not happen.
 - Clipboard clearing is best-effort: some platforms restrict clipboard access, and other apps may read the clipboard while a secret is on it. Locking also attempts to clear a copied secret.
-- Lock-on-hide clears the screen when backgrounded, but this build does not set Android screenshot/recent-apps protection, so lock manually before switching apps if an OS recent-apps snapshot concerns you.
+- On Android the app window uses FLAG_SECURE, so screenshots and the recent-apps snapshot do not show the vault, and Android auto-backup of app storage is disabled; encrypted exports are the backup path. Lock-on-hide also clears the screen when backgrounded.
 - **Delete vault** in Security permanently removes the vault stored in the app on that device (type `DELETE` to confirm). Exported backups are not affected.
 
 ## Pro, license key, and support
@@ -128,4 +128,4 @@ Contributor credit is recognition only. It does not transfer ownership, copyrigh
 
 ## Back button and exiting
 
-Back inside the app returns to the previous screen or closes the open dialog immediately. If a form has unsaved changes, or an operation is running, Back first asks whether to discard or keep editing. On the main (root) screen, the Android Back button and closing the desktop window ask Stay or Exit before the app closes, with a clear warning when unsaved work or a running operation would be lost.
+Back inside the app returns to the previous screen or closes the open dialog immediately. If a form has unsaved changes, Back first asks whether to discard or keep editing. On the main (root) screen, the Android Back button and closing the desktop window ask Stay or Exit before the app closes, with a clear warning when unsaved work or a running operation (a vault save, file picker, or share sheet) would be lost.

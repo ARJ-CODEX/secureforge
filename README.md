@@ -7,11 +7,11 @@
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.3 (2026-12-18)
+**Current version:** 1.0.4 (2026-12-22)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.3`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.4`)
 
-Version 1.0.3 is a native Android release by A.R.J. Download `SecureForge-1.0.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.0.4 is a native Android release by A.R.J. Download `SecureForge-1.0.4-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release. This download section names only that Android APK: the Windows installer/portable described below are build outputs of this repository and are a download only when a Windows file is actually listed among that release's assets — check the asset list on the release page and do not download Windows builds from anywhere else.
 
 ### Verify before installing
 
@@ -38,7 +38,7 @@ Back inside SecureForge works immediately: it closes the open panel, sheet, or v
 2. Open the APK on your phone and allow installation from that source if Android asks.
 3. Launch **SecureForge** from your home screen and create your vault.
 
-A signed release build (AAB/APK) requires the owner's Android signing key; see *Building* below. Debug APKs from CI are for testing.
+A signed release build (AAB/APK) requires the owner's Android signing key; see *Building* below. The CI artifact (`SecureForge-Android-debug-test-build.apk`, with `SHA256SUMS`) is a debug build signed with the standard Android debug key, for testing only — the release-signed APK is the one on GitHub Releases.
 
 ### Windows (installer or portable)
 - **Installer (recommended):** run `SecureForge-Setup-<version>-x64.exe` (NSIS). It installs per-user, lets you choose the folder, and creates Start-menu and desktop shortcuts.
@@ -50,7 +50,7 @@ Unsigned builds may trigger a Windows SmartScreen prompt. Only continue if you o
 
 - **Encrypted vault** — AES-256-GCM with a fresh random IV on every save; key derived with PBKDF2-HMAC-SHA256 at **600,000 iterations** (OWASP guidance) and a 32-byte random salt. Tampering is detected, and current (version 2) envelopes also authenticate their header fields as AES-GCM additional data; older version 1 backups remain readable.
 - **Logins, TOTP, secure notes** — live RFC 6238 TOTP codes with countdown, `otpauth://` link parsing, SHA-1/256/512, 6–8 digits.
-- **Generator** — random passwords (8–128 chars, character classes, ambiguous-character control) and word passphrases, with entropy estimates. Cryptographically secure randomness, no modulo bias.
+- **Generator** — random passwords (8–128 chars, character classes, ambiguous-character control) and word passphrases (12 words by default, about 91 bits with the appended number), with entropy estimates. Cryptographically secure randomness, no modulo bias.
 - **Organize** — instant search, categories, favorites, type filters, sorting.
 - **Auto-lock** — idle timeout (1–60 minutes), lock-on-hide, manual lock; locking drops keys and decrypted data and clears the screen (JavaScript cannot guarantee physical memory wiping — see limits).
 - **Clipboard timeout** — copied secrets are cleared after your chosen delay, and on lock, where the platform permits.
@@ -70,7 +70,7 @@ Unsigned builds may trigger a Windows SmartScreen prompt. Only continue if you o
 - If device storage is full or unavailable, a change is refused and the previous vault is kept — SecureForge never reports a save that did not happen. Export an encrypted backup if you see that warning.
 - Clipboard clearing is best-effort because platforms restrict clipboard access and other apps may read the clipboard while a secret is on it. Locking also attempts to clear a secret SecureForge copied.
 - TOTP codes depend on the device clock being correct (automatic time); the time zone does not affect codes.
-- Lock-on-hide clears the screen when the app is backgrounded, but this build does not set Android screenshot/recent-apps protection (`FLAG_SECURE`), so an operating-system recent-apps snapshot taken before locking is outside the app's control. Lock manually before switching apps if that matters to you.
+- On Android the app window is protected with `FLAG_SECURE`, so screenshots and the recent-apps snapshot do not show the vault, and Android auto-backup of app storage is disabled (`allowBackup=false`); your encrypted exports are the backup path. Lock-on-hide also clears the screen when the app is backgrounded.
 - Web Crypto requires a secure context; the installed Android (Capacitor, `https://localhost` scheme) and Windows (Electron) shells provide it.
 
 ## Bug reports and contributor credit
@@ -90,7 +90,7 @@ SecureForge is proprietary software under the A.R.J License (see [LICENSE](LICEN
 Requirements: Node.js 20+, JDK 21 + Android SDK for Android.
 
 ```bash
-npm install
+npm ci
 npm test                 # heavy automated test suite
 npm run build:web        # stage shared app into www/ for Capacitor
 
@@ -102,7 +102,7 @@ npm run android:apk      # sync + assembleDebug
 npm run dist:win
 ```
 
-CI workflows in `.github/workflows/` build the Android APK (`android.yml`), the Windows NSIS installer and portable executable (`windows.yml`), and run tests (`ci.yml`). Release signing keys are owner secrets and are never stored in this repository; CI produces unsigned/debug artifacts until signing secrets are configured.
+CI workflows in `.github/workflows/` build an Android debug test APK (debug-key signed, not release-signed) with its `SHA256SUMS` (`android.yml`), the Windows NSIS installer and portable executable with `SHA256SUMS` (`windows.yml`), and run tests (`ci.yml`). CI never release-signs: release signing keys are owner secrets and are never stored in this repository, and the release-signed APK is published only on GitHub Releases by A.R.J with its `SHA256SUMS`. Do not treat a CI artifact as the signed release.
 
 ## Documentation
 

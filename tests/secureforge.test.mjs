@@ -503,6 +503,11 @@ test("strict Base32, otpauth, BOM CSV, otpauth import, CSV formula guard", () =>
   assert.equal(imported.totpSecret, "JBSWY3DPEHPK3PXP"); assert.equal(imported.digits, 8);
   const csv = Core.toCsv([Core.normalizeItem({ title: "=2+2", username: "@evil", password: "p" })]);
   assert.match(csv, /'=2\+2/); assert.match(csv, /'@evil/);
+  // Regression (2026-12-20 audit): leading whitespace before a formula
+  // trigger must also be neutralized (some parsers trim before evaluating).
+  const csvWs = Core.toCsv([{ title: " =2+2", type: "note", username: "\t@evil", password: "",
+    url: "", totpSecret: "", category: "Other", favorite: false, notes: "  -2+2" }]);
+  assert.match(csvWs, /' =2\+2/); assert.match(csvWs, /'\t@evil/); assert.match(csvWs, /'  -2\+2/);
 });
 
 test("summaries, local date stamp, service worker optional icons, guide rendering", () => {
@@ -568,7 +573,7 @@ test("undo failure, auto-lock activity, multi-tab lock, rail layout guards", () 
   assert.match(app, /undoNote\(snapshotOk\)/, "undo availability is reported honestly");
   assert.match(app, /clearUndoSnapshot\(\);\s*\n\s*return false;/, "failed snapshot clears stale undo");
   assert.match(app, /"wheel", "scroll"/, "scrolling counts as activity");
-  assert.match(app, /pickingFile\) return; \/\/ the OS file picker/, "no auto-lock during file picker");
+  assert.match(app, /pickingFile \|\| sharingFile\) return; \/\/ OS picker\/share sheet/, "no auto-lock during file picker or share sheet");
   assert.match(app, /addEventListener\("storage"/, "another tab locking guard present");
   const css = read("style.css");
   assert.match(css, /\.rail-btn\{flex:1 1 0;min-width:0/, "mobile rail buttons shrink instead of pushing Lock offscreen");
@@ -576,4 +581,35 @@ test("undo failure, auto-lock activity, multi-tab lock, rail layout guards", () 
   assert.match(css, /minmax\(min\(272px,100%\),1fr\)/, "grid cannot force a wider layout");
   assert.match(css, /\.rail-btns\{flex:5 1 0;min-width:0\}/, "rail group shares width 5:1 with Lock instead of squeezing it");
   assert.match(css, /\.guide p,\.guide li\{color:#ddd2ae;overflow-wrap:anywhere\}/, "long guide tokens cannot widen the layout viewport");
+});
+
+test("regression H2: CSV round-trip preserves type, favorite and TOTP settings", () => {
+  const items = [
+    Core.normalizeItem({ title: "Note1", type: "note", notes: "secret text", favorite: true, category: "Personal" }),
+    Core.normalizeItem({ title: "Code1", type: "totp", totpSecret: "JBSWY3DPEHPK3PXP",
+      totpIssuer: "Issuer", digits: 8, period: 60, algorithm: "SHA-256", favorite: true })
+  ];
+  const back = Core.parsePlainImport(Core.toCsv(items));
+  assert.equal(back[0].type, "note");
+  assert.equal(back[0].favorite, true);
+  assert.equal(back[0].notes, "secret text");
+  assert.equal(back[1].type, "totp");
+  assert.equal(back[1].totpSecret, "JBSWY3DPEHPK3PXP");
+  assert.equal(back[1].totpIssuer, "Issuer");
+  assert.equal(back[1].digits, 8);
+  assert.equal(back[1].period, 60);
+  assert.equal(back[1].algorithm, "SHA-256");
+  assert.equal(back[1].favorite, true);
+});
+
+test("regression H1/H3/H4/H6/H7: editor preserves hidden fields, saves serialize, session rechecked, erase verified, Capacitor Back wired", () => {
+  const app = read("app.js");
+  assert.ok(!/typeSel\.value === "(login|note)" \? [^:]+ : ""/.test(app),
+    "type change must not blank hidden credential fields");
+  assert.match(app, /saveQueue/);
+  assert.match(app, /session !== startSession/);
+  assert.match(app, /eraseStoredVault/);
+  assert.match(app, /addListener\("backButton"/);
+  assert.ok(!/localStorage\.removeItem\(STORE_KEY\); \} catch \{\}/.test(app),
+    "vault erase must not swallow removeItem failure");
 });

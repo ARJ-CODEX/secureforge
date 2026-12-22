@@ -288,3 +288,25 @@ input[type="number"], input[inputmode="numeric"], input[inputmode="decimal"] {
   direction: ltr; text-align: left;
   font-variant-numeric: lining-nums tabular-nums;
 }
+
+/* Stay/Exit + discard dialog (Back law): styled from the stylesheet,
+   never inline cssText, so style-src 'self' can never strip it. */
+.arj-exit-backdrop{position:fixed;inset:0;z-index:2147483000;display:flex;
+  align-items:center;justify-content:center;padding:20px;box-sizing:border-box;
+  background:rgba(0,0,0,.66);backdrop-filter:blur(3px)}
+.arj-exit-panel{max-width:420px;width:100%;box-sizing:border-box;border-radius:18px;
+  padding:24px;color:#fff;font:inherit;border:1px solid #f5c542;
+  box-shadow:0 24px 60px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.25);
+  background:linear-gradient(150deg,#26262e 0%,#0b0b0f 55%,#1a0508 100%)}
+.arj-exit-panel.arj-exit-red{background:linear-gradient(150deg,#5c0a12 0%,#a30d20 34%,#160507 72%,#0b0b0f 100%)}
+.arj-exit-title{margin:0 0 10px;font-size:1.35rem;line-height:1.25;color:#f5c542;overflow-wrap:anywhere}
+.arj-exit-body{margin:0 0 20px;line-height:1.55;font-size:1rem;overflow-wrap:anywhere}
+.arj-exit-row{display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.arj-exit-btn{min-height:48px;padding:12px 26px;border-radius:999px;cursor:pointer;
+  font:inherit;font-weight:700;font-size:1rem;overflow-wrap:anywhere}
+.arj-exit-primary{border:1px solid #f5c542;color:#fff;
+  background:linear-gradient(180deg,#ff3350,#e8102e 55%,#8f0a1d);
+  box-shadow:0 8px 22px rgba(232,16,46,.45),inset 0 1px 0 rgba(255,255,255,.5)}
+.arj-exit-stay{border:1px solid #f5c542;color:#f5c542;
+  background:linear-gradient(180deg,#2c2c34,#0b0b0f);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}

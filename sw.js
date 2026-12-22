@@ -2,8 +2,11 @@
    Required shell assets must cache; optional binary icons are cached
    best-effort so a missing PNG/ICO (for example in a text-only snapshot)
    never breaks installation or offline use. */
-const CACHE = "secureforge-v9";
-const REQUIRED = ["./", "index.html", "style.css", "core.js", "guide.js", "app.js",
+// Bump this cache name on every shell change (app.js/core.js/style.css/
+// index.html/guide.js/locale-en.js) or installed PWAs keep serving the
+// previous shell. The Android app never registers this worker.
+const CACHE = "secureforge-v14";
+const REQUIRED = ["./", "index.html", "style.css", "core.js", "guide.js", "app.js", "locale-en.js",
   "manifest.webmanifest", "icon.svg"];
 const OPTIONAL = ["icon-192.png", "icon-512.png", "icon-maskable-512.png",
   "apple-touch-icon.png", "favicon.ico"];
@@ -15,7 +18,7 @@ self.addEventListener("install", e => {
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k.startsWith("secureforge-") && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", e => {

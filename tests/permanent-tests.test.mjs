@@ -133,6 +133,21 @@ test("read-back completeness: service worker precaches every shipped shell asset
   for (const asset of ["index.html", "app.js", "style.css", "guide.js", "icon-192.png", "icon-512.png", "icon-maskable-512.png"])
     assert.ok(sw.includes(asset), "sw precaches " + asset);
   if (core) assert.ok(sw.includes("core.js"), "sw precaches core.js");
+  // Regression (2026-12-20 audit): index.html loaded locale-en.js, but it was
+  // missing from the SW precache, the Capacitor www build list, and the
+  // Electron package file list, so packaged builds 404'd it. Every local
+  // script/style the shell references must ship in all three places.
+  const refs = [...index.matchAll(/(?:src|href)="([^"#]+)"/g)].map((m) => m[1])
+    .filter((r) => !/^(https?:|data:|mailto:)/.test(r));
+  assert.ok(refs.length >= 5, "shell references local assets");
+  const buildWeb = read("scripts/build-web.mjs");
+  const pkgFiles = JSON.parse(read("package.json")).build.files;
+  for (const ref of refs) {
+    assert.ok(exists(ref), "referenced asset exists: " + ref);
+    assert.ok(sw.includes(ref), "sw precaches referenced asset " + ref);
+    assert.ok(buildWeb.includes('"' + ref + '"'), "www build copies referenced asset " + ref);
+    assert.ok(pkgFiles.includes(ref), "desktop package includes referenced asset " + ref);
+  }
 });
 
 test("adversarial state: corrupt-data quarantine and busy/disabled guards stay wired", () => {
