@@ -8,7 +8,7 @@ const www = path.join(root, "www");
 const required = ["index.html", "style.css", "core.js", "guide.js", "app.js", "locale-en.js", "sw.js",
   "manifest.webmanifest", "icon.svg"];
 const optional = ["icon-192.png", "icon-512.png", "icon-maskable-512.png",
-  "apple-touch-icon.png", "favicon.ico"];
+  "apple-touch-icon.png", "favicon.ico", "arj-home.webp", "arj-donate.webp"];
 fs.rmSync(www, { recursive: true, force: true });
 fs.mkdirSync(www, { recursive: true });
 let copied = 0;

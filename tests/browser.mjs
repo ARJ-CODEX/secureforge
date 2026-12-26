@@ -132,8 +132,8 @@ try {
   await waitFor(`document.querySelector("#setupPw")`, "setup screen");
   check(await evaluate(`document.title.includes("SecureForge")`), "title");
   check(await evaluate(`document.body.textContent.includes("Create your vault") &&
-    document.body.textContent.includes("github.com/ARJ-CODEX/secureforge")`),
-    "first run: plain heading + repository link");
+    !document.body.textContent.includes("github.com/ARJ-CODEX/secureforge")`),
+    "first run: plain heading, no duplicate repository text link");
   // Mobile first-run as a new user sees it.
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await new Promise(r => setTimeout(r, 400));
@@ -253,8 +253,8 @@ try {
   check(await evaluate(`(() => { const t = document.querySelector("#panel-settings").textContent;
     return t.indexOf("Encrypted backup") < t.indexOf("Locking & clipboard"); })()`),
     "Security puts encrypted backup first");
-  check(await evaluate(`!!document.querySelector('#panel-settings a[href="https://github.com/ARJ-CODEX/secureforge"]')`),
-    "About links the repository");
+  check(await evaluate(`!document.querySelector('#panel-settings a[href="https://github.com/ARJ-CODEX/secureforge"]')`),
+    "About has no duplicate repository text link");
   await screenshot("screenshot-settings-desktop.png");
   await evaluate(`document.querySelector('[data-view="guide"]').click()`);
   await waitFor(`document.querySelector("#panel-guide").textContent.includes("Installing")`, "guide");
@@ -273,12 +273,11 @@ try {
     return t.includes("complete vault") && t.includes("Pro is not on sale in this build") &&
       t.includes("cannot verify a purchase") && t.includes("Vault health report"); })()`),
     "Pro view: free complete, not on sale, local-check honesty");
-  check(await evaluate(`(() => { const bs = [...document.querySelectorAll("#panel-pro button")];
-    const sponsor = bs.find(b => b.textContent.includes("Sponsor link not configured yet"));
-    const crypto = bs.find(b => b.textContent.includes("Crypto payment not configured yet"));
-    return sponsor && sponsor.disabled && crypto && crypto.disabled &&
+  check(await evaluate(`(() => { const t = document.querySelector("#panel-pro").textContent;
+    return t.includes("coffee (donate) icon") && t.includes("official donate page") &&
+      !t.includes("not configured yet") &&
       !!document.querySelector('#panel-pro a[href="https://github.com/ARJ-CODEX/secureforge/issues"]'); })()`),
-    "sponsor/crypto are disabled placeholders; support links issues page");
+    "support via coffee donate icon; support links issues page");
   await setVal('#panel-pro input[aria-label="SecureForge Pro license key"]', "SFPRO-ABCD-2345-EFGH-AAAA");
   await clickText("Activate license key");
   await waitFor(`document.querySelector("#panel-pro .error")`, "invalid key error");

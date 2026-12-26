@@ -63,7 +63,7 @@ test("C1/C3/M1/M3/M5/M6: native export, queued password change, honest restore, 
   const pkg = JSON.parse(read("package.json"));
   assert.ok(pkg.dependencies["@capacitor/filesystem"]);
   assert.ok(pkg.dependencies["@capacitor/share"]);
-  assert.equal(pkg.version, "1.0.4", "release version");
+  assert.equal(pkg.version, "1.0.5", "release version");
 });
 
 test("C2/M11: workflow release-signs nothing, checksums test APK, patches Android; SW cache bumped", () => {
@@ -73,7 +73,7 @@ test("C2/M11: workflow release-signs nothing, checksums test APK, patches Androi
   assert.match(wf, /debug-test-build/);
   assert.doesNotMatch(wf, /unsigned/, "debug APK is debug-key signed, never called unsigned");
   assert.match(wf, /never release-signs/);
-  assert.match(read("sw.js"), /secureforge-v14/);
+  assert.match(read("sw.js"), /secureforge-v16/);
   assert.match(read("README.md"), /FLAG_SECURE/);
   assert.match(read("README.md"), /allowBackup=false/);
   assert.ok(!read("README.md").includes("does not set Android screenshot"));
@@ -103,6 +103,6 @@ test("M11: patch-android sets allowBackup=false, FLAG_SECURE, no INTERNET, versi
     path.join(main, "java", "com", "arj", "secureforge", "MainActivity.java"), "utf8");
   assert.equal(activity.match(/FLAG_SECURE/g).length, 2, "set once, idempotent");
   assert.match(fs.readFileSync(path.join(tmp, "app", "build.gradle"), "utf8"),
-    /versionCode 10004[\s\S]*versionName "1\.0\.4"/);
+    /versionCode 10005[\s\S]*versionName "1\.0\.5"/);
   fs.rmSync(tmp, { recursive: true, force: true });
 });

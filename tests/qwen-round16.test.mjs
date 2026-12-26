@@ -90,17 +90,18 @@ test("B1: static external links route through openWebsite on every platform", as
   ({ api } = runShell({ open: u => httpOpened.push(u) }));
   await api.openWebsite("http://example.com/login");
   assert.deepEqual(httpOpened, ["http://example.com/login"]);
-  // Every static anchor is wired: lock screen, About, issues, guide, sponsor.
+  // The one remaining static anchor (issues page) is wired; duplicate
+  // repo text links were removed in favour of the A.R.J icon links.
   const app = read("app.js"), index = read("index.html");
-  assert.match(index, /lock-foot[\s\S]*?data-external-link/,
-    "lock-screen link marked for wiring");
+  assert.ok(!index.includes("github.com/ARJ-CODEX/secureforge"),
+    "no duplicate repo text link on the lock screen");
   assert.match(app, /\$\$\("a\[data-external-link\]"\)\.forEach\(a =>\s*a\.addEventListener\("click", externalClick\(a\.href\)\)\)/,
-    "lock-screen link wired at startup");
-  assert.equal((app.match(/externalLink\(/g) || []).length, 6,
-    "helper plus About, sponsor, crypto, issues, and guide call sites");
+    "static external links wired at startup");
+  assert.equal((app.match(/externalLink\(/g) || []).length, 2,
+    "helper plus the issues-page call site");
   assert.doesNotMatch(app, /h\("a", \{[^}]*href: "https:/,
     "no plain static https anchor left in app.js");
-  assert.match(read("sw.js"), /secureforge-v14/, "shell change bumps the cache");
+  assert.match(read("sw.js"), /secureforge-v16/, "shell change bumps the cache");
 });
 
 test("B2: cancelled Android share delete retries like the success path", async () => {

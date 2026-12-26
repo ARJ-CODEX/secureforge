@@ -112,7 +112,7 @@ test("C4/H4/H9: editor length refusal, queued Replace, picker hard cap", () => {
   assert.match(app, /if \(document\.hidden\) return; \/\/ picker just opened/);
   assert.match(app, /setTimeout\(\(\) => settle\(null\), 5 \* 60 \* 1000\)/,
     "picker cannot suppress auto-lock forever");
-  assert.equal(JSON.parse(read("package.json")).version, "1.0.4", "release version");
+  assert.equal(JSON.parse(read("package.json")).version, "1.0.5", "release version");
 });
 
 test("Android share passes the file via files:[uri], not url text (behavioral)", async () => {

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<meta name="description" content="SecureForge by A.R.J — an installable encrypted password, TOTP, and secure-notes vault for Android and Windows. Offline, no account.">
+<meta name="author" content="A.R.J">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>SecureForge — Encrypted Vault by A.R.J</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<div id="bg" aria-hidden="true"><div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div></div>
+
+<!-- Lock / setup screen -->
+<section id="lockView" class="lock-view" aria-label="Vault lock">
+  <div class="lock-card">
+    <img class="lock-icon" src="icon-192.png" alt="" width="96" height="96">
+    <h1>Secure<span>Forge</span></h1>
+    <p class="tagline">Keep passwords, two-factor codes, and private notes in one encrypted vault on this device.<br>No account. Works offline.</p>
+    <div id="lockBody"></div>
+    <p class="lock-foot">FORGE &middot; by A.R.J</p>
+  </div>
+</section>
+
+<!-- Unlocked app -->
+<div id="appView" class="app-view" hidden>
+  <nav class="rail" aria-label="SecureForge sections">
+    <img class="rail-icon" src="icon-192.png" alt="SecureForge" width="52" height="52">
+    <div class="rail-btns" role="tablist" aria-label="Sections">
+      <button class="rail-btn" data-view="vault" role="tab" aria-selected="true"><span class="rail-glyph" aria-hidden="true">&#128737;</span><span>Vault</span></button>
+      <button class="rail-btn" data-view="generator" role="tab" aria-selected="false"><span class="rail-glyph" aria-hidden="true">&#9889;</span><span>Generator</span></button>
+      <button class="rail-btn" data-view="settings" role="tab" aria-selected="false"><span class="rail-glyph" aria-hidden="true">&#9881;</span><span>Security</span></button>
+      <button class="rail-btn" data-view="guide" role="tab" aria-selected="false"><span class="rail-glyph" aria-hidden="true">&#10067;</span><span>Guide</span></button>
+      <button class="rail-btn" data-view="pro" role="tab" aria-selected="false"><span class="rail-glyph" aria-hidden="true">&#9733;</span><span>Pro</span></button>
+    </div>
+    <button id="lockNowBtn" class="rail-btn lock-btn"><span class="rail-glyph" aria-hidden="true">&#128274;</span><span>Lock</span></button>
+  </nav>
+  <main id="main" class="main" tabindex="-1">
+    <header class="topbar">
+      <div>
+        <h2 id="viewTitle">Vault</h2>
+        <p id="viewSub" class="muted">Your encrypted items</p>
+      </div>
+      <div class="top-actions">
+        <span id="autoLockBadge" class="badge" title="Auto-lock countdown"></span>
+        <button id="addBtn" class="btn primary">+ Add item</button>
+      </div>
+    </header>
+    <section id="panel-vault" class="panel" aria-label="Vault items"></section>
+    <section id="panel-generator" class="panel" aria-label="Password generator" hidden></section>
+    <section id="panel-settings" class="panel" aria-label="Security settings" hidden></section>
+    <section id="panel-guide" class="panel" aria-label="User guide" hidden></section>
+    <section id="panel-pro" class="panel" aria-label="SecureForge Pro and support" hidden></section>
+  </main>
+</div>
+
+<div id="sheetRoot"></div>
+<div id="modalRoot"></div>
+<div id="toastRoot" aria-live="polite" aria-atomic="false"></div>
+
+<script src="core.js"></script>
+<script src="guide.js"></script>
+<script src="app.js"></script>
+<script src="locale-en.js"></script>
+</body>
+</html>

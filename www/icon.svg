@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SecureForge">
+  <!-- SecureForge by A.R.J: vault-door wheel fused into a shield, keyhole hub.
+       Flat 2D, FORGE glossy black/gold/red, no white, transparent outside frame. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262630"/><stop offset="1" stop-color="#08080c"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6d365"/><stop offset="1" stop-color="#926e18"/>
+    </linearGradient>
+  </defs>
+  <rect x="54" y="54" width="404" height="404" rx="95" fill="url(#bg)" stroke="#d4af37" stroke-width="7"/>
+  <rect x="67" y="67" width="378" height="378" rx="82" fill="none" stroke="#d90429" stroke-width="2.5" opacity="0.8"/>
+  <path id="shield" d="M126 122 Q256 78 386 122 C386 250 337 326 256 406 C175 326 126 250 126 122 Z" fill="url(#gold)"/>
+  <path d="M150 146 Q256 108 362 146 C362 250 322 313 256 378 C190 313 150 250 150 146 Z" fill="#0c0c12"/>
+  <circle cx="256" cy="235" r="69" fill="#14141e"/>
+  <circle id="dial-ticks" cx="256" cy="235" r="62.5" fill="none" stroke="#d4af37" stroke-width="7" stroke-dasharray="3.5 29.2" transform="rotate(15 256 235)"/>
+  <g id="vault-spokes" stroke-linecap="round">
+    <path d="M256 235 L256 304 M256 235 L196 200.5 M256 235 L316 200.5" stroke="#926e18" stroke-width="23"/>
+    <path d="M256 235 L256 304 M256 235 L196 200.5 M256 235 L316 200.5" stroke="#f6d365" stroke-width="19"/>
+  </g>
+  <circle id="vault-ring" cx="256" cy="235" r="82" fill="none" stroke="#926e18" stroke-width="29"/>
+  <circle cx="256" cy="235" r="82" fill="none" stroke="#d4af37" stroke-width="23"/>
+  <g id="locking-bolts" fill="#d90429" stroke="#926e18" stroke-width="2.5">
+    <circle cx="332" cy="266" r="10.5"/><circle cx="287" cy="311" r="10.5"/>
+    <circle cx="225" cy="311" r="10.5"/><circle cx="180" cy="266" r="10.5"/>
+    <circle cx="180" cy="204" r="10.5"/><circle cx="225" cy="159" r="10.5"/>
+    <circle cx="287" cy="159" r="10.5"/><circle cx="332" cy="204" r="10.5"/>
+  </g>
+  <circle id="keyhole-hub" cx="256" cy="235" r="35" fill="#d90429" stroke="#f6d365" stroke-width="4.5"/>
+  <g id="keyhole" fill="#f6d365">
+    <circle cx="256" cy="226" r="12.5"/>
+    <path d="M248 233 H264 L268 254 A12 12 0 0 1 244 254 Z"/>
+  </g>
+</svg>

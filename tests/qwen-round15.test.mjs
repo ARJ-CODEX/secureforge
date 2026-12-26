@@ -294,7 +294,7 @@ test("download docs name only the Android APK; Windows is asset-list conditional
     const text = read(f);
     assert.match(text, /names only that Android APK/, f);
     assert.match(text, /only when a Windows file is actually listed/, f);
-    assert.match(text, /SecureForge-1\.0\.4-android\.apk/, f + " keeps the real asset name");
+    assert.match(text, /SecureForge-1\.0\.5-android\.apk/, f + " keeps the real asset name");
   }
 });
 

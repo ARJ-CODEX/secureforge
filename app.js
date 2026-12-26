@@ -76,7 +76,7 @@
       toast("Could not open the website. Copy the address and open it in your browser.", true);
     }
   }
-  // Static external links (lock screen, About, issues, guide, sponsor)
+  // Static external links (issues page)
   // are plain target=_blank anchors, which are dead in the Android
   // WebView just like window.open was. Route a plain left click through
   // openWebsite (Capacitor Browser on Android, desktop bridge on
@@ -95,6 +95,31 @@
   function externalLink(url, text, className) {
     return h("a", { class: className || "", href: url, target: "_blank",
       rel: "noopener noreferrer", text, onclick: externalClick(url) });
+  }
+
+  // The single A.R.J link set (GitHub, apps home, donate) plus the
+  // (c) A.R.J line. Menu-only: it is built here and placed only inside
+  // the Pro panel support box (renderPro), reachable via the Pro tab.
+  // There is deliberately no copy in the rail/bottom nav, on the lock
+  // screen, or in any footer, in any state or at any width.
+  function arjLinks() {
+    const link = (url, label, title, child) => h("a", { href: url, target: "_blank",
+      rel: "noopener noreferrer", "aria-label": label, title, onclick: externalClick(url) }, [child]);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z");
+    svg.appendChild(path);
+    return h("div", { class: "arj-links-wrap" }, [
+      h("nav", { class: "arj-links", "aria-label": "A.R.J links" }, [
+        link("https://github.com/ARJ-CODEX", "A.R.J on GitHub", "GitHub", svg),
+        link("https://arj-apps.pages.dev", "A.R.J apps", "A.R.J apps",
+          h("img", { src: "arj-home.webp", alt: "" })),
+        link("https://arj-donate.pages.dev", "Support A.R.J", "Support A.R.J",
+          h("img", { src: "arj-donate.webp", alt: "" }))
+      ]),
+      h("p", { class: "arj-copy", text: "\u00A9 A.R.J" })
+    ]);
   }
   let exportSeq = 0; // makes every Android CACHE export copy unique
   // Android WebView ignores a[download] blob links, so native exports go
@@ -1656,12 +1681,9 @@
       ]),
       h("div", { class: "box" }, [
         h("h3", { text: "About SecureForge" }),
-        h("p", { class: "muted", text: "SecureForge 1.0.4 · FORGE · by A.R.J. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
+        h("p", { class: "muted", text: "SecureForge 1.0.5 · FORGE · by A.R.J. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
         h("p", { class: "muted", text: "AES-256-GCM · PBKDF2-HMAC-SHA256 with 600,000 iterations · fresh random salt and IV · TOTP per RFC 6238." }),
-        h("p", { class: "muted", text: "Proprietary A.R.J License. See GUIDE.md / the in-app Guide for complete instructions." }),
-        h("p", { class: "muted" }, ["Project: ",
-          externalLink("https://github.com/ARJ-CODEX/secureforge",
-            "github.com/ARJ-CODEX/secureforge")])
+        h("p", { class: "muted", text: "Proprietary A.R.J License. See GUIDE.md / the in-app Guide for complete instructions." })
       ])
     ]));
   }
@@ -1798,7 +1820,6 @@
     const panel = $("#panel-pro"); panel.replaceChildren();
     const license = Core.normalizeLicenseState(session.vault.settings.license);
     const ent = Core.entitlementsFor(license);
-    const cfg = Core.SUPPORT_CONFIG;
 
     const planBox = h("div", { class: "box" }, [
       h("h3", { text: ent.isPro ? "Your plan: Pro (activated on this device)" : "Your plan: Free" }),
@@ -1807,7 +1828,7 @@
           (license.activatedAt ? ", activated " + new Date(license.activatedAt).toLocaleDateString("en-US") : "") +
           ". The full key is not stored; only its last group and a fingerprint are kept inside your encrypted vault."
         : "Free is the complete vault: up to 5,000 logins, two-factor codes, and secure notes, the generator, encrypted backup and restore, import, and plain export. Nothing you already use is locked behind Pro." }),
-      h("div", { class: "warn", text: "Pro is not on sale in this build and no payment is taken inside SecureForge. When A.R.J opens Pro, purchase and sponsor details will appear here and at github.com/ARJ-CODEX/secureforge — nowhere else." })
+      h("div", { class: "warn", text: "Pro is not on sale in this build, no Pro checkout is configured, and no payment is taken inside SecureForge." })
     ]);
 
     const featureRows = Core.PRO_FEATURES.map(f => h("div", { class: "switch-row" }, [
@@ -1863,22 +1884,13 @@
     }
     const licenseBox = h("div", { class: "box" }, licenseChildren);
 
-    // Support / sponsor: placeholders only until A.R.J supplies real details.
-    const sponsorBtn = cfg.sponsorUrl
-      ? externalLink(cfg.sponsorUrl, "Sponsor SecureForge", "btn primary")
-      : h("button", { class: "btn", text: "Sponsor link not configured yet", disabled: true,
-          "aria-disabled": "true" });
-    const cryptoBtn = cfg.cryptoGatewayUrl
-      ? externalLink(cfg.cryptoGatewayUrl, "Pay / sponsor with crypto", "btn primary")
-      : h("button", { class: "btn", text: "Crypto payment not configured yet", disabled: true,
-          "aria-disabled": "true" });
     const supportBox = h("div", { class: "box" }, [
       h("h3", { text: "Support & sponsor" }),
       h("p", { class: "muted", text: "Questions or a bug to report? Use the project issues page; never post passwords, TOTP secrets, or vault backups there." }),
       h("p", {}, [externalLink("https://github.com/ARJ-CODEX/secureforge/issues",
-        "github.com/ARJ-CODEX/secureforge/issues")]),
-      h("p", { class: "muted", text: "A.R.J has not published sponsor or crypto payment details for SecureForge yet, so both options below are disabled placeholders. Do not send money or crypto to any address or link claiming to be SecureForge; real details will only ever be published in this app and in the repository above." }),
-      h("div", { class: "row-actions" }, [sponsorBtn, cryptoBtn])
+        "Project issues page")]),
+      h("p", { class: "muted", text: "To support A.R.J, use the coffee (donate) icon below in this Pro panel — it opens the official donate page. Only trust donation details on that official page; do not send money or crypto to any address or link claiming to be SecureForge from anywhere else." }),
+      arjLinks()
     ]);
 
     panel.appendChild(h("div", { class: "two-col" }, [planBox, featuresBox, licenseBox, supportBox]));
@@ -1889,10 +1901,8 @@
     const panel = $("#panel-guide"); panel.replaceChildren();
     const box = h("div", { class: "box guide" });
     box.appendChild(h("h3", { text: "SecureForge User Guide" }));
-    box.appendChild(h("p", { class: "muted" }, [
-      "Installable encrypted vault for Android and Windows · FORGE · by A.R.J · ",
-      externalLink("https://github.com/ARJ-CODEX/secureforge",
-        "github.com/ARJ-CODEX/secureforge")]));
+    box.appendChild(h("p", { class: "muted",
+      text: "Installable encrypted vault for Android and Windows · FORGE · by A.R.J" }));
     for (const section of window.SecureForgeGuide || []) {
       box.appendChild(h("h3", { text: section.h }));
       for (const p of section.p || []) box.appendChild(h("p", { text: p }));

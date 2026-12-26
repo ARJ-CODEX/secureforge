@@ -1,7 +1,7 @@
 {
   "name": "secureforge",
   "private": true,
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "SecureForge by A.R.J \u2014 installable encrypted password, TOTP, and secure-notes vault for Android and Windows.",
   "author": "A.R.J",
   "homepage": "https://github.com/ARJ-CODEX/secureforge",
@@ -46,6 +46,8 @@
     "files": [
       "index.html",
       "style.css",
+    "arj-home.webp",
+    "arj-donate.webp",
       "core.js",
       "guide.js",
       "app.js",

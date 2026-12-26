@@ -134,13 +134,13 @@
   // key is checked locally for format and checksum only -- an offline app
   // cannot verify a purchase, so activation records an entitlement state
   // on this device and must never be presented as payment verification.
-  // Sponsor / crypto payment details are owner-supplied configuration;
-  // they stay empty placeholders until A.R.J publishes real details.
-  // Never invent a wallet address, sponsor link, or payment page here.
+  // Support is via the coffee (donate) icon linking to the official
+  // donate page (https://arj-donate.pages.dev).
+  // No Pro checkout is configured. Never invent a wallet address here.
   const SUPPORT_CONFIG = {
-    sponsorUrl: null,          // owner to supply; null = not configured
-    cryptoGatewayUrl: null,    // owner to supply; null = not configured
-    cryptoWallets: []          // owner to supply [{asset, address}]
+    sponsorUrl: null,          // support is via the donate page
+    cryptoGatewayUrl: null,    // no in-app crypto payment configured
+    cryptoWallets: []          // donation addresses live on the donate page
   };
   const PRO_FEATURES = [
     { id: "vaultHealth", label: "Vault health report",

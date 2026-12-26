@@ -175,5 +175,5 @@ test("B11: restore/import recheck the session after awaits before touching sessi
   assert.match(app, /parsePlainImportReport\(text\);[\s\S]{0,80}?\s*\n\s*if \(session !== startSession\)[^\n]*\n\s*const sum = Core\.summarizeItems\(items\)/,
     "lock during import read cannot TypeError on session.vault");
   assert.match(app, /if \(session !== startSession\) return; \/\/ locked mid-loop/);
-  assert.equal(JSON.parse(read("package.json")).version, "1.0.4", "release version");
+  assert.equal(JSON.parse(read("package.json")).version, "1.0.5", "release version");
 });

@@ -5,17 +5,17 @@ SecureForge is an installable encrypted vault for **Android** and **Windows**, p
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.4 (2026-12-22)
+**Current version:** 1.0.5 (2026-12-26)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.4`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.5`)
 
-Version 1.0.4 is a native Android release by A.R.J. Download `SecureForge-1.0.4-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release. This download section names only that Android APK: the Windows installer/portable described below are build outputs of this repository and are a download only when a Windows file is actually listed among that release's assets — check the asset list on the release page and do not download Windows builds from anywhere else.
+Version 1.0.5 is a native Android release by A.R.J. Download `SecureForge-1.0.5-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release. This download section names only that Android APK: the Windows installer/portable described below are build outputs of this repository and are a download only when a Windows file is actually listed among that release's assets — check the asset list on the release page and do not download Windows builds from anywhere else.
 
 ### Verify before installing
 
 - Download only from the official GitHub Releases page above.
 - Verify the SHA-256 checksum of every downloaded asset against `SHA256SUMS` published with this release before installing or running it; checksum verification does not replace code signing.
-- No Pro checkout, sponsor link, crypto gateway, or wallet address is configured in this release, and no payment is taken in the app. The free version is complete.
+- No Pro checkout is configured in this release, and no payment is taken in the app. To support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
 - See [CHANGELOG.md](CHANGELOG.md) for version history and update notes. Back up or export your data before updating when the app provides an export option.
 <!-- download-status:end -->
 
@@ -100,7 +100,7 @@ The **Pro** tab shows your current plan and the planned Pro extras (vault health
 
 If A.R.J has issued you a license key (`SFPRO-XXXX-XXXX-XXXX-XXXX`), enter it under **Pro → License key**. SecureForge works offline, so the key is checked on your device for format and checksum only; the app cannot verify a purchase and contacts no server. Only the key's last group and a fingerprint are kept, inside your encrypted vault. **Remove Pro from this device** returns to Free without touching your items.
 
-A.R.J has not published sponsor or crypto payment details for SecureForge yet, so those buttons are disabled placeholders. Do not send money or crypto to any address or link claiming to be SecureForge; real details will only ever appear in the app and at [github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge). For help, use the [issues page](https://github.com/ARJ-CODEX/secureforge/issues) and never post passwords or secrets there.
+To support A.R.J, use the coffee (donate) icon in the Pro panel, which opens the official donate page: https://arj-donate.pages.dev. Only trust donation details on that official page; do not send money or crypto to any address or link claiming to be SecureForge from anywhere else. For help, use the [issues page](https://github.com/ARJ-CODEX/secureforge/issues) and never post passwords or secrets there.
 
 ## Troubleshooting
 

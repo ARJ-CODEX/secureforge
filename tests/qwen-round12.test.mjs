@@ -74,7 +74,7 @@ test("service worker installs under v12 and retires the stale v11 shell", async 
           put: async () => {}
         };
       },
-      keys: async () => ["secureforge-v13", "secureforge-v14", "other-app-v1"],
+      keys: async () => ["secureforge-v14", "secureforge-v15", "other-app-v1"],
       delete: async name => { deleted.push(name); return true; },
       match: async () => undefined
     },
@@ -92,10 +92,10 @@ test("service worker installs under v12 and retires the stale v11 shell", async 
   let installDone, activateDone;
   handlers.install({ waitUntil: p => { installDone = p; } });
   await installDone;
-  assert.deepEqual(opened, ["secureforge-v14"], "fresh shell caches under the bumped name");
+  assert.deepEqual(opened, ["secureforge-v16"], "fresh shell caches under the bumped name");
   assert.ok(added.includes("core.js") && added.includes("app.js"), "shell assets cached");
   handlers.activate({ waitUntil: p => { activateDone = p; } });
   await activateDone;
-  assert.deepEqual(deleted, ["secureforge-v13"],
+  assert.deepEqual(deleted, ["secureforge-v14", "secureforge-v15"],
     "stale SecureForge cache retired; current and foreign caches kept");
 });

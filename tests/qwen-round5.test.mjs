@@ -133,5 +133,5 @@ test("Electron will-navigate allows only the app index.html, not dropped files",
   handlers["will-redirect"]({ preventDefault: () => { redirected = true; } },
     "file:///tmp/evil.html");
   assert.equal(redirected, true, "redirect to a dropped file refused");
-  assert.equal(JSON.parse(read("package.json")).version, "1.0.4", "release version");
+  assert.equal(JSON.parse(read("package.json")).version, "1.0.5", "release version");
 });

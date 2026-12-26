@@ -339,8 +339,21 @@ test("ownership: only A.R.J is credited; repository URL is present", () => {
   assert.equal(pkg.author, "A.R.J");
   assert.equal(pkg.homepage, repo);
   assert.equal(pkg.repository.url, repo + ".git");
-  for (const f of ["README.md", "GUIDE.md", "guide.js", "LICENSE", "index.html", "app.js"])
+  for (const f of ["README.md", "GUIDE.md", "guide.js", "LICENSE"])
     assert.ok(read(f).includes("github.com/ARJ-CODEX/secureforge"), f + " links the repository");
+  assert.ok(!read("index.html").includes("github.com/ARJ-CODEX/secureforge"),
+    "no duplicate repo text link in the shell; the A.R.J icons carry the links");
+  // Menu-only A.R.J links: exactly one set, built in app.js for the Pro
+  // panel support box; none in the shell (rail/bottom nav, lock, footer).
+  const shell = read("index.html"), appJs = read("app.js");
+  assert.ok(appJs.includes("https://arj-donate.pages.dev"), "coffee donate icon link");
+  assert.ok(appJs.includes("https://arj-apps.pages.dev"), "apps home icon link");
+  assert.ok(appJs.includes('link("https://github.com/ARJ-CODEX"'), "GitHub icon link");
+  assert.equal((appJs.match(/class: "arj-links"/g) || []).length, 1, "exactly one A.R.J link set");
+  assert.ok(!shell.includes("arj-links") && !shell.includes("arj-footer") &&
+    !shell.includes("arj-donate.pages.dev") && !shell.includes("arj-apps.pages.dev"),
+    "no A.R.J icons/footer in the shell in any state");
+  assert.ok(!read("style.css").includes(".arj-footer"), "no footer strip styles");
   assert.match(read("index.html"), /<meta name="author" content="A\.R\.J">/);
   // No third-party product/creator credits in user-facing or research docs.
   const banned = /Bitwarden|1Password|KeePass|Proton Pass|LastPass|Dashlane/;
@@ -425,15 +438,16 @@ test("license state round-trips inside the encrypted vault; old vaults default f
   assert.equal(legacy.settings.license.plan, "free");
 });
 
-test("Pro/Support honesty: placeholders only, no invented payment details", () => {
+test("Pro/Support honesty: donate icon only, no invented payment details", () => {
   assert.equal(Core.SUPPORT_CONFIG.sponsorUrl, null);
   assert.equal(Core.SUPPORT_CONFIG.cryptoGatewayUrl, null);
   assert.deepEqual(Core.SUPPORT_CONFIG.cryptoWallets, []);
   const app = read("app.js"), guide = read("guide.js");
   assert.match(app, /Pro is not on sale in this build/);
   assert.match(app, /cannot verify a purchase/);
-  assert.match(app, /Sponsor link not configured yet/);
-  assert.match(app, /Crypto payment not configured yet/);
+  assert.match(app, /coffee \(donate\) icon/);
+  assert.match(app, /official donate page/);
+  assert.doesNotMatch(app, /not configured yet|disabled placeholders/);
   assert.match(app, /Free is the complete vault|complete vault/);
   assert.match(guide, /Pro, license key, and support/);
   assert.match(read("GUIDE.md"), /## Pro, license key, and support/);
@@ -443,7 +457,7 @@ test("Pro/Support honesty: placeholders only, no invented payment details", () =
     const text = read(f);
     assert.doesNotMatch(text, /\b(bc1|tb1)[ac-hj-np-z02-9]{20,}\b/i, f);
     assert.doesNotMatch(text, /\b0x[0-9a-fA-F]{40}\b/, f);
-    assert.doesNotMatch(text.replace(/No Pro checkout, sponsor link, crypto gateway, or wallet address is configured/gi, ""), /checkout|buy now|pay now/i, f);
+    assert.doesNotMatch(text.replace(/No Pro checkout is configured/gi, ""), /checkout|buy now|pay now/i, f);
   }
   assert.match(read("index.html"), /data-view="pro"/);
   assert.match(read("index.html"), /id="panel-pro"/);
