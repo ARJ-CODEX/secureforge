@@ -1,7 +1,7 @@
 {
   "name": "SecureForge \u2014 Encrypted Vault",
   "short_name": "SecureForge",
-  "description": "Installable encrypted password, TOTP, and secure-notes vault for Android and Windows by A.R.J.",
+  "description": "Installable encrypted password, TOTP, and secure-notes vault for Android and Windows.",
   "id": "secureforge",
   "start_url": ".",
   "scope": ".",

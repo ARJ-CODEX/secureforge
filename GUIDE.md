@@ -1,15 +1,15 @@
 # SecureForge User Guide
 
-SecureForge is an installable encrypted vault for **Android** and **Windows**, published by **A.R.J** under the **FORGE** brand ([github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge)). It stores logins, TOTP two-factor secrets, and secure notes in one encrypted vault on your device. There is no account, no server, and no tracking; the app works fully offline. Your master password is never stored and never leaves the device. The same guide is available inside the app under **Guide**.
+SecureForge is an installable encrypted vault for **Android** and **Windows**, published under the **FORGE** brand ([github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge)). It stores logins, TOTP two-factor secrets, and secure notes in one encrypted vault on your device. There is no account, no server, and no tracking; the app works fully offline. Your master password is never stored and never leaves the device. The same guide is available inside the app under **Guide**.
 
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.5 (2026-12-26)
+**Current version:** 1.0.6 (2026-12-27)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.5`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.6`)
 
-Version 1.0.5 is a native Android release by A.R.J. Download `SecureForge-1.0.5-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release. This download section names only that Android APK: the Windows installer/portable described below are build outputs of this repository and are a download only when a Windows file is actually listed among that release's assets — check the asset list on the release page and do not download Windows builds from anywhere else.
+Version 1.0.6 is a native Android release. Download `SecureForge-1.0.6-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release. This download section names only that Android APK: the Windows installer/portable described below are build outputs of this repository and are a download only when a Windows file is actually listed among that release's assets — check the asset list on the release page and do not download Windows builds from anywhere else.
 
 ### Verify before installing
 
@@ -116,7 +116,7 @@ To support A.R.J, use the coffee (donate) icon in the Pro panel, which opens the
 - **Windows:** hardened Electron shell — sandboxed renderer, context isolation, no Node access for the page, strict navigation and permission denial, single-instance behavior — packaged as an NSIS installer and a portable executable.
 - The shared app core can also be installed as a PWA where supported, as an offline foundation; the supported products are the Android and Windows apps.
 
-SecureForge is proprietary software by A.R.J — [github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge). See the `LICENSE` file included with the app.
+SecureForge is proprietary software — [github.com/ARJ-CODEX/secureforge](https://github.com/ARJ-CODEX/secureforge). See the `LICENSE` file included with the app.
 
 ## Bug reports and contributor credit
 

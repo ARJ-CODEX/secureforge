@@ -1681,7 +1681,7 @@
       ]),
       h("div", { class: "box" }, [
         h("h3", { text: "About SecureForge" }),
-        h("p", { class: "muted", text: "SecureForge 1.0.5 · FORGE · by A.R.J. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
+        h("p", { class: "muted", text: "SecureForge 1.0.6 · FORGE. Installable encrypted vault for Android and Windows. Offline, no account, no tracking." }),
         h("p", { class: "muted", text: "AES-256-GCM · PBKDF2-HMAC-SHA256 with 600,000 iterations · fresh random salt and IV · TOTP per RFC 6238." }),
         h("p", { class: "muted", text: "Proprietary A.R.J License. See GUIDE.md / the in-app Guide for complete instructions." })
       ])
@@ -1866,7 +1866,7 @@
     keyInput.addEventListener("keydown", e => { if (e.key === "Enter") activateBtn.click(); });
     const licenseChildren = [
       h("h3", { text: "License key" }),
-      h("p", { class: "muted", text: "Already issued a SecureForge Pro key by A.R.J? Enter it here. SecureForge works offline, so the key is checked on this device for format and checksum only; the app cannot verify a purchase and does not contact a server. Keep your key and receipt safe." }),
+      h("p", { class: "muted", text: "Already have a SecureForge Pro key? Enter it here. SecureForge works offline, so the key is checked on this device for format and checksum only; the app cannot verify a purchase and does not contact a server. Keep your key and receipt safe." }),
       h("label", { text: "License key" }), keyInput, keyErr,
       h("div", { class: "row-actions" }, [activateBtn])
     ];
@@ -1902,7 +1902,7 @@
     const box = h("div", { class: "box guide" });
     box.appendChild(h("h3", { text: "SecureForge User Guide" }));
     box.appendChild(h("p", { class: "muted",
-      text: "Installable encrypted vault for Android and Windows · FORGE · by A.R.J" }));
+      text: "Installable encrypted vault for Android and Windows · FORGE" }));
     for (const section of window.SecureForgeGuide || []) {
       box.appendChild(h("h3", { text: section.h }));
       for (const p of section.p || []) box.appendChild(h("p", { text: p }));
@@ -1947,7 +1947,7 @@
     a.addEventListener("click", externalClick(a.href)));
   renderLock();
 
-/* ---- Back law (2026-12-17) by A.R.J ----
+/* ---- Back law (2026-12-17) ----
    Internal Back is immediate unless a form has unsaved changes. Back on
    the root screen (Android) and closing the desktop window ask Stay/Exit
    first, with a stronger warning when unsaved changes or a running

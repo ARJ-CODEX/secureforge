@@ -5,7 +5,7 @@
 // Bump this cache name on every shell change (app.js/core.js/style.css/
 // index.html/guide.js/locale-en.js) or installed PWAs keep serving the
 // previous shell. The Android app never registers this worker.
-const CACHE = "secureforge-v15";
+const CACHE = "secureforge-v17";
 const REQUIRED = ["./", "index.html", "arj-home.webp", "arj-donate.webp", "style.css", "core.js", "guide.js", "app.js", "locale-en.js",
   "manifest.webmanifest", "icon.svg"];
 const OPTIONAL = ["icon-192.png", "icon-512.png", "icon-maskable-512.png",

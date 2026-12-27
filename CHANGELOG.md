@@ -2,7 +2,12 @@
 
 Official downloads: https://github.com/ARJ-CODEX/secureforge/releases
 
-All notable changes to SecureForge are recorded here. SecureForge is published by A.R.J under the FORGE brand.
+All notable changes to SecureForge are recorded here. SecureForge is published under the FORGE brand.
+
+## [1.0.6] - 2026-12-27
+
+- Interface cleanup: the redundant author label was removed from the app interface. The © A.R.J line and the GitHub, apps home, and coffee donate icons remain in place.
+- Refreshed the app shell cache so the updated pages load cleanly after updating.
 
 ## [1.0.5] - 2026-12-26
 

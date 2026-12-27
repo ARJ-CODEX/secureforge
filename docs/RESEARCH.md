@@ -1,6 +1,6 @@
 # SecureForge Research Notes
 
-Research completed before implementation. SecureForge is an installable Android and Windows app by A.R.J (FORGE brand); the shared web core is the offline implementation foundation.
+Research completed before implementation. SecureForge is an installable Android and Windows app (FORGE brand); the shared web core is the offline implementation foundation.
 
 ## Authoritative standards consulted
 

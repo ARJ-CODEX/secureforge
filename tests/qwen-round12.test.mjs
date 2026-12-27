@@ -92,7 +92,7 @@ test("service worker installs under v12 and retires the stale v11 shell", async 
   let installDone, activateDone;
   handlers.install({ waitUntil: p => { installDone = p; } });
   await installDone;
-  assert.deepEqual(opened, ["secureforge-v16"], "fresh shell caches under the bumped name");
+  assert.deepEqual(opened, ["secureforge-v17"], "fresh shell caches under the bumped name");
   assert.ok(added.includes("core.js") && added.includes("app.js"), "shell assets cached");
   handlers.activate({ waitUntil: p => { activateDone = p; } });
   await activateDone;

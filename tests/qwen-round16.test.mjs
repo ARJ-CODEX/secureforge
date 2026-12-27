@@ -101,7 +101,7 @@ test("B1: static external links route through openWebsite on every platform", as
     "helper plus the issues-page call site");
   assert.doesNotMatch(app, /h\("a", \{[^}]*href: "https:/,
     "no plain static https anchor left in app.js");
-  assert.match(read("sw.js"), /secureforge-v16/, "shell change bumps the cache");
+  assert.match(read("sw.js"), /secureforge-v17/, "shell change bumps the cache");
 });
 
 test("B2: cancelled Android share delete retries like the success path", async () => {

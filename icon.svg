@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SecureForge">
-  <!-- SecureForge by A.R.J: vault-door wheel fused into a shield, keyhole hub.
+  <!-- SecureForge: vault-door wheel fused into a shield, keyhole hub.
        Flat 2D, FORGE glossy black/gold/red, no white, transparent outside frame. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">

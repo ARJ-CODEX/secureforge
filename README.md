@@ -1,17 +1,17 @@
 # SecureForge
 
-**SecureForge** is an installable encrypted vault for **Android** and **Windows**, published by **A.R.J** under the **FORGE** brand ([github.com/ARJ-CODEX](https://github.com/ARJ-CODEX) · [repository](https://github.com/ARJ-CODEX/secureforge)). It stores logins, TOTP two-factor secrets, and secure notes in one encrypted vault on your device — offline, with no account and no tracking.
+**SecureForge** is an installable encrypted vault for **Android** and **Windows**, published under the **FORGE** brand ([github.com/ARJ-CODEX](https://github.com/ARJ-CODEX) · [repository](https://github.com/ARJ-CODEX/secureforge)). It stores logins, TOTP two-factor secrets, and secure notes in one encrypted vault on your device — offline, with no account and no tracking.
 
 ![SecureForge icon](icon-192.png)
 
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.5 (2026-12-26)
+**Current version:** 1.0.6 (2026-12-27)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.5`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/secureforge/releases) (tag `v1.0.6`)
 
-Version 1.0.5 is a native Android release by A.R.J. Download `SecureForge-1.0.5-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release. This download section names only that Android APK: the Windows installer/portable described below are build outputs of this repository and are a download only when a Windows file is actually listed among that release's assets — check the asset list on the release page and do not download Windows builds from anywhere else.
+Version 1.0.6 is a native Android release. Download `SecureForge-1.0.6-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release. This download section names only that Android APK: the Windows installer/portable described below are build outputs of this repository and are a download only when a Windows file is actually listed among that release's assets — check the asset list on the release page and do not download Windows builds from anywhere else.
 
 ### Verify before installing
 
@@ -102,7 +102,7 @@ npm run android:apk      # sync + assembleDebug
 npm run dist:win
 ```
 
-CI workflows in `.github/workflows/` build an Android debug test APK (debug-key signed, not release-signed) with its `SHA256SUMS` (`android.yml`), the Windows NSIS installer and portable executable with `SHA256SUMS` (`windows.yml`), and run tests (`ci.yml`). CI never release-signs: release signing keys are owner secrets and are never stored in this repository, and the release-signed APK is published only on GitHub Releases by A.R.J with its `SHA256SUMS`. Do not treat a CI artifact as the signed release.
+CI workflows in `.github/workflows/` build an Android debug test APK (debug-key signed, not release-signed) with its `SHA256SUMS` (`android.yml`), the Windows NSIS installer and portable executable with `SHA256SUMS` (`windows.yml`), and run tests (`ci.yml`). CI never release-signs: release signing keys are owner secrets and are never stored in this repository, and the release-signed APK is published only on GitHub Releases with its `SHA256SUMS`. Do not treat a CI artifact as the signed release.
 
 ## Documentation
 
@@ -114,4 +114,4 @@ CI workflows in `.github/workflows/` build an Android debug test APK (debug-key 
 
 ## License
 
-Proprietary **A.R.J License** — see [LICENSE](LICENSE). All rights reserved by A.R.J.
+Proprietary **A.R.J License** — see [LICENSE](LICENSE). All rights reserved.

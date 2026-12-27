@@ -178,7 +178,7 @@
   }
   function validateLicenseKey(input) {
     if (typeof input !== "string" || input.length > 64)
-      return { ok: false, reason: "Enter the license key exactly as issued by A.R.J." };
+      return { ok: false, reason: "Enter the license key exactly as issued." };
     const compact = input.toUpperCase().replace(/[\s-]/g, "");
     if (!compact.startsWith("SFPRO"))
       return { ok: false, reason: "That key does not start with SFPRO. Check you pasted the whole SecureForge Pro key." };
