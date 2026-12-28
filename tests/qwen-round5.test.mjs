@@ -2,10 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const Core = require("../core.js");
 const read = f => fs.readFileSync(new URL("../" + f, import.meta.url), "utf8");
+const APP_URL = pathToFileURL(path.join("/app", "index.html")).href;
 const b64 = n => Buffer.alloc(n, 7).toString("base64");
 const fakeEnvelope = fill => Core.validateEnvelope({
   format: "secureforge-vault", version: 2,
@@ -122,11 +125,11 @@ test("Electron will-navigate allows only the app index.html, not dropped files",
   const nav = url => { let prevented = false;
     handlers["will-navigate"]({ preventDefault: () => { prevented = true; } }, url);
     return prevented; };
-  assert.equal(nav("file:///app/index.html"), false, "own page allowed");
-  assert.equal(nav("file:///app/index.html#main"), false, "skip-link fragment allowed");
+  assert.equal(nav(APP_URL), false, "own page allowed");
+  assert.equal(nav(APP_URL + "#main"), false, "skip-link fragment allowed");
   assert.equal(nav("file:///tmp/evil.html"), true, "dropped hostile HTML refused");
-  assert.equal(nav("file:///app/other.html"), true, "other local pages refused");
-  assert.equal(nav("file:///app/index.html?x=1"), true, "query variant refused");
+  assert.equal(nav(new URL("other.html", APP_URL).href), true, "other local pages refused");
+  assert.equal(nav(APP_URL + "?x=1"), true, "query variant refused");
   assert.equal(nav("https://example.com/"), true, "web navigation refused in-window");
   assert.deepEqual(external, ["https://example.com/"], "https handed to the system browser");
   let redirected = false;

@@ -2,10 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const Core = require("../core.js");
 const read = f => fs.readFileSync(new URL("../" + f, import.meta.url), "utf8");
+const APP_URL = pathToFileURL(path.join("/app", "index.html")).href;
 
 test("B15: type switch never retains hidden credentials", () => {
   const login = { title: "Mail", type: "login", username: "u", password: "p",
@@ -154,18 +157,18 @@ test("B6: Electron allows clipboard only for its own file:// window", async () =
   assert.ok(win && handlers.request && handlers.check, "window + handlers created");
   const ask = (wc, perm, url) => new Promise(res =>
     handlers.request(wc, perm, res, { requestingUrl: url }));
-  assert.equal(await ask(win.webContents, "clipboard-read", "file:///app/index.html"), true,
+  assert.equal(await ask(win.webContents, "clipboard-read", APP_URL), true,
     "clipboard read-verify allowed so clearing can work");
-  assert.equal(await ask(win.webContents, "clipboard-sanitized-write", "file:///app/index.html"), true);
+  assert.equal(await ask(win.webContents, "clipboard-sanitized-write", APP_URL), true);
   assert.equal(await ask(win.webContents, "clipboard-read", "https://evil.example/"), false);
-  assert.equal(await ask(win.webContents, "media", "file:///app/index.html"), false,
+  assert.equal(await ask(win.webContents, "media", APP_URL), false,
     "camera/mic still denied");
-  assert.equal(await ask({}, "clipboard-read", "file:///app/index.html"), false,
+  assert.equal(await ask({}, "clipboard-read", APP_URL), false,
     "other webContents denied");
-  assert.equal(handlers.check(win.webContents, "clipboard-read", "file://",
-    { requestingUrl: "file:///app/index.html" }), true);
-  assert.equal(handlers.check(win.webContents, "geolocation", "file://",
-    { requestingUrl: "file:///app/index.html" }), false);
+  assert.equal(handlers.check(win.webContents, "clipboard-read", pathToFileURL(path.join("/app", "")).href,
+    { requestingUrl: APP_URL }), true);
+  assert.equal(handlers.check(win.webContents, "geolocation", pathToFileURL(path.join("/app", "")).href,
+    { requestingUrl: APP_URL }), false);
 });
 
 test("B11: restore/import recheck the session after awaits before touching session.vault", () => {
